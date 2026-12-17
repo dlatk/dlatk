@@ -821,7 +821,7 @@ class RegressionPredictor:
             temp = {}
             # for k,v in sorted(foldLabels.iteritems()): temp.setdefault(v, []).append(k)
             for k,v in sorted(foldLabels.items()): temp.setdefault(v, []).append(k)
-            groupFolds = list(temp.values())
+            groupFolds = [temp[label] for label in sorted(temp, key=lambda l: (l is None, l))] #fold order follows the label values
             nFolds = len(groupFolds)
         elif stratifyFolds:
             #stratification happens per outcome, below (folds differ across outcomes)

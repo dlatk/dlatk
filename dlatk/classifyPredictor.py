@@ -742,7 +742,7 @@ class ClassifyPredictor:
             temp = {}
             for k, v in sorted(foldLabels.items()):
                 temp.setdefault(v, []).append(k)
-            groupFolds = list(temp.values())
+            groupFolds = [temp[label] for label in sorted(temp, key=lambda l: (l is None, l))] #fold order follows the label values
             nFolds = len(groupFolds)
         elif not stratifyFolds:
             print(

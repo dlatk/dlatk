@@ -740,6 +740,12 @@ order of actions:
                        default=None, help='Creates a feature table of cosine similarities between each group of -f and each archetype '
                        '(provide the archetype feature table, optionally as DB.feat$...; extract both with the same embedding model, '
                        'ideally --add_sent_emb_feat).')
+    group.add_argument('--archetype_centering', action='store_true', dest='archetypecentering', default=False,
+                       help='With --feat_archetype_similarity, subtract the mean -f vector from the -f and archetype vectors before comparing.')
+    group.add_argument('--archetype_pooling', type=str, dest='archetypepooling', default='mean', choices=['mean', 'max'],
+                       help='With --feat_archetype_similarity, how each archetype\'s statements are pooled: mean (default; similarity to the '
+                       'mean statement embedding, i.e. the archetype table) or max (similarity to the closest statement; also needs the archetype '
+                       'messages extracted with -c message_id).')
     
     group.add_argument('--interpolate_aggregated_feats', '--interpolate_feats', type=float, dest='interpolategroup', default=None,
                        help='Aggregates features from a lower level to new group by field, interpolating across specified amount of days.')
@@ -1702,7 +1708,7 @@ def runRefinement(args, s):
 
     if args.archetypesimilarity:
         if not fr: fr=FR()
-        args.feattable = fr.createArchetypeFeats(args.archetypesimilarity)
+        args.feattable = fr.createArchetypeFeats(args.archetypesimilarity, meanCenter=args.archetypecentering, pooling=args.archetypepooling)
 
         
     if args.maketopiclabelmap:

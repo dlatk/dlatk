@@ -1986,7 +1986,7 @@ class FeatureRefiner(FeatureGetter):
         return ufeat_multigram_table
 
 
-    def createArchetypeFeats(self, archetypeFeats, meanCenter=True, standardize=False, featNormTable=False, \
+    def createArchetypeFeats(self, archetypeFeats, meanCenter=False, pooling='mean', standardize=False, featNormTable=False, \
                              metric = lambda v, X: cosine_similarity(v[None,:], X)):
         """Creates a feature table of similarities between each group's features and archetype vectors
 
@@ -2003,7 +2003,12 @@ class FeatureRefiner(FeatureGetter):
             is in a different database than -d.
         meanCenter: boolean, optional
             Subtract the mean of self.featureTable's vectors from both those vectors and the archetypes before
-            comparing them
+            comparing them (off by default: sentence-transformer embeddings are made for raw cosine similarity)
+        pooling: str, optional
+            How each construct's statements are pooled. 'mean' (default): similarity to the mean of the statement
+            embeddings (the archetype table itself). 'max': similarity to the closest statement; reads the
+            statement-level table feat$<emb>$<archetype_msgs>$<messageid_field> (extract the archetype messages
+            with -c message_id too) and maps statements to constructs through the archetype message table.
         standardize: boolean, optional
             Divide by standard deviations before comparing
         metric: function, optional
@@ -2013,8 +2018,9 @@ class FeatureRefiner(FeatureGetter):
         -------
         tableName : str
             Name of created feature table: feat$arc_<emb[:5]>_<construct_field[:4]>$corptable$correl_field
-            (truncated to keep under MySQL's 64-character table name limit). group_norm is the similarity, value
-            the number of messages in the group (how many message embeddings its vector pools).
+            (arcmax_ instead of arc_ for max pooling; truncated to keep under MySQL's 64-character table name
+            limit). group_norm is the similarity, value the number of messages in the group (how many message
+            embeddings its vector pools).
 
         """
         archDb = self.corpdb
@@ -2026,10 +2032,28 @@ class FeatureRefiner(FeatureGetter):
         featureTable = self.featureTable
         dlac.warn("adding archetype %s.%s features for %s (mean centering %s)" % (archDb, archetypeFeats, featureTable, "on" if meanCenter else "off"))
 
-        ##STEP 1: get the archetype vectors (group_id is category)
-        (archGNs, archFeatureNames) = archGetter.getGroupNormsWithZeros()
-        archFeatureNames = list(archFeatureNames)
-        dlac.warn("\narchetypes: %s; number of features: %d" % (str(list(archGNs.keys())), len(archFeatureNames)))
+        ##STEP 1: get the archetype vectors: archName => list of vectors to pool over
+        if pooling == 'mean': #one mean vector per archetype (group_id is category)
+            (archGNs, archFeatureNames) = archGetter.getGroupNormsWithZeros()
+            archFeatureNames = list(archFeatureNames)
+            archVectors = {archName: [np.array([archVals[feat] for feat in archFeatureNames])] for archName, archVals in archGNs.items()}
+        elif pooling == 'max': #one vector per statement (group_id is message id), grouped by category
+            stmtTable = 'feat$%s$%s$%s' % (archFeatName, archCorpus, self.messageid_field)
+            stmtGetter = FeatureGetter(self.db_type, archDb, archCorpus, self.messageid_field, self.mysql_config_file, self.message_field, self.messageid_field, self.encoding, self.use_unicode, self.lexicondb, stmtTable, wordTable = self.wordTable)
+            if not stmtGetter.data_engine.tableExists(stmtTable):
+                dlac.warn("ERROR: --archetype_pooling max needs statement-level archetype embeddings in %s.%s (extract them like %s but with -c %s)" % (archDb, stmtTable, archetypeFeats, self.messageid_field))
+                sys.exit(1)
+            (stmtGNs, archFeatureNames) = stmtGetter.getGroupNormsWithZeros()
+            archFeatureNames = list(archFeatureNames)
+            stmtToArch = {str(mid): archName for mid, archName in stmtGetter.qb.create_select_query(archCorpus).set_fields([self.messageid_field, archCategory]).execute_query()}
+            archVectors = dict()
+            for mid, stmtVals in stmtGNs.items():
+                if str(mid) in stmtToArch:
+                    archVectors.setdefault(stmtToArch[str(mid)], []).append(np.array([stmtVals[feat] for feat in archFeatureNames]))
+        else:
+            dlac.warn("ERROR: unknown archetype pooling '%s' (use mean or max)" % pooling)
+            sys.exit(1)
+        dlac.warn("\narchetypes (statements pooled by %s): %s; number of features: %d" % (pooling, str({k: len(v) for k, v in archVectors.items()}), len(archFeatureNames)))
 
         ##STEP 2: Get document features
         (gns, featureNames) = self.getGroupNormsWithZeros()
@@ -2050,21 +2074,23 @@ class FeatureRefiner(FeatureGetter):
 
         #STEP 3 Iterate over archs to calculate similarity
         sims = {} #holds the archetype similarities
-        for archName, archVals in archGNs.items():
+        for archName, vectors in archVectors.items():
             dlac.warn("calculating for: "+archName)
-            archVector = np.array([archVals[feat] for feat in archFeatureNames])
-            if meanCenter:
-                archVector = archVector - Xmean
-            if standardize:
-                archVector = archVector / archVector.std()
-            sims[archName] = metric(archVector, X).flatten().tolist()
+            archSims = []
+            for archVector in vectors:
+                if meanCenter:
+                    archVector = archVector - Xmean
+                if standardize:
+                    archVector = archVector / archVector.std()
+                archSims.append(metric(archVector, X).flatten())
+            sims[archName] = np.max(archSims, axis=0).tolist() #max over statements (one vector with mean pooling)
         dlac.warn({k: len(v) for k, v in sims.items()})
 
         ##STEP 4: write the new feature table (value: number of non-NULL messages in the group, as embedded)
         sql = self.qb.create_select_query(self.corptable).set_fields([self.correl_field, "count(%s)" % self.message_field]).group_by([self.correl_field])
         msgCounts = {str(gid): int(n) for gid, n in sql.execute_query()}
         nameLength = max([len(k) for k in sims.keys()])
-        featTypeName = "arc_"+archFeatName[:5]+'_'+archCategory[:4]
+        featTypeName = ("arc_" if pooling == 'mean' else "arcmax_")+archFeatName[:5]+'_'+archCategory[:4]
         tableName = self.createFeatureTable(featTypeName, "VARCHAR(%d)"%nameLength, 'INTEGER')
         self.data_engine.disable_table_keys(tableName)
         wsql = self.qb.create_insert_query(tableName).set_values([("group_id", ""), ("feat", ""), ("value", ""), ("group_norm", "")])

@@ -80,6 +80,9 @@ Feature Refinement
 * :doc:`fwinterface/fwflag_smooth_zero_gap`
 * :doc:`fwinterface/fwflag_feat_group_by_outcomes` 
 * :doc:`fwinterface/fwflag_aggregate_feats_by_new_group` 
+* :doc:`fwinterface/fwflag_feat_archetype_similarity`
+* :doc:`fwinterface/fwflag_archetype_centering`
+* :doc:`fwinterface/fwflag_archetype_pooling`
 * :doc:`fwinterface/fwflag_p_value`
 * :doc:`fwinterface/fwflag_tf_idf`
 

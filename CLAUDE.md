@@ -204,6 +204,11 @@ Examples:
 - `feat$1to3gram$msgs$user_id$0_05` — 1–3 grams, 5% occurrence filter
 - `feat$cat_met_a30_2000_cp_w$msgs$user_id$1gra` — weighted Facebook topic features
 
+Feature table columns: `group_norm` is the real value used in analyses, normalized or pooled to the group (relative
+frequency, lexicon score, embedding dimension, similarity). `value` is meant to be the count that goes with it (e.g.
+how many times the n-gram or the lexicon's words occur in the group). A new feature type should fill `value` with a
+meaningful count, not a copy or a rounding of `group_norm`.
+
 When building and later applying a pickled model, the `-f` feature table list must be in the **exact same order**.
 
 ## Key Flags

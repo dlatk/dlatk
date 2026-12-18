@@ -1988,45 +1988,59 @@ class FeatureRefiner(FeatureGetter):
 
     def createArchetypeFeats(self, archetypeFeats, meanCenter=True, standardize=False, featNormTable=False, \
                              metric = lambda v, X: cosine_similarity(v[None,:], X)):
-                             #v.dot(X.T) / (norm(X.T,axis=0)*norm(v))): 
-                             #np.dot(X, v)/(norm(X, axis=1)*norm(v))):
-        """Creates a feature table given a 1gram feature table name, a lexicon table / database name
+        """Creates a feature table of similarities between each group's features and archetype vectors
+
+        Archetypes (Varadarajan et al., CLPsych 2024) are prototypical statements of a construct. Put them in
+        a message table with a column naming each statement's construct, and extract embeddings grouped by that
+        column (e.g. --add_sent_emb_feat -t arch_msgs -c construct) so each construct's statements are averaged
+        into one vector. Each group of this feature table (self.featureTable, extracted with the same model and
+        layers) is then scored against every archetype.
 
         Parameters
         ----------
-        archetype_feats: str
-            Name of base lexicon table
+        archetypeFeats: str
+            Archetype feature table: feat$<emb>$<archetype_msgs>$<construct_field>. Prefix it with 'DB.' when it
+            is in a different database than -d.
+        meanCenter: boolean, optional
+            Subtract the mean of self.featureTable's vectors from both those vectors and the archetypes before
+            comparing them
+        standardize: boolean, optional
+            Divide by standard deviations before comparing
+        metric: function, optional
+            Similarity of one archetype vector (v) to every group's vector (rows of X); cosine by default
 
         Returns
         -------
         tableName : str
-            Name of created feature table: feat%archetype_lexTable%corptable$archetype_names
+            Name of created feature table: feat$arc_<emb[:5]>_<construct_field[:4]>$corptable$correl_field
+            (truncated to keep under MySQL's 64-character table name limit). group_norm is the similarity, value
+            the number of messages in the group (how many message embeddings its vector pools).
 
         """
-
-        #prepare:
-        #from archetypes import ArchetypeCollection, ArchetypeQuantifier 
-        #main similarity metric: ArchetypeQuantifier.static_analyzer
-        #TODO: update to note require reading column names from table
-        
+        archDb = self.corpdb
+        if '.' in archetypeFeats.split('$')[0]: #DB.feat$...: archetypes from another database
+            archDb, archetypeFeats = archetypeFeats.split('.', 1)
         [_, archFeatName, archCorpus, archCategory] = archetypeFeats.split('$')[:4]
-        archGetter = FeatureGetter(self.db_type, self.corpdb, archCorpus, archCategory, self.mysql_config_file, self.message_field, self.messageid_field, self.encoding, self.use_unicode, self.lexicondb, archetypeFeats, wordTable = self.wordTable)
-        
+        archGetter = FeatureGetter(self.db_type, archDb, archCorpus, archCategory, self.mysql_config_file, self.message_field, self.messageid_field, self.encoding, self.use_unicode, self.lexicondb, archetypeFeats, wordTable = self.wordTable)
+
         featureTable = self.featureTable
-        dlac.warn("adding archetype " + archetypeFeats + " features for " + featureTable)
-        # probably not needed: wordGetter = self.getWordGetter()
+        dlac.warn("adding archetype %s.%s features for %s (mean centering %s)" % (archDb, archetypeFeats, featureTable, "on" if meanCenter else "off"))
 
         ##STEP 1: get the archetype vectors (group_id is category)
         (archGNs, archFeatureNames) = archGetter.getGroupNormsWithZeros()
         archFeatureNames = list(archFeatureNames)
-        dlac.warn("\narchetypes: %s; number of features: %d" % (str(archGNs.keys()), len(archFeatureNames)))
-    
+        dlac.warn("\narchetypes: %s; number of features: %d" % (str(list(archGNs.keys())), len(archFeatureNames)))
+
         ##STEP 2: Get document features
-        #(groupNorms, featureNames) = self.getGroupNormsSparseFeatsFirst()
         (gns, featureNames) = self.getGroupNormsWithZeros()
+        missing = set(archFeatureNames) - set(featureNames)
+        extra = set(featureNames) - set(archFeatureNames)
+        if missing or extra:
+            dlac.warn("ERROR: %s and %s have different features (%d only in the archetype table, %d only in -f; e.g. %s). Extract both with the same embedding model and layers." \
+                      % (archetypeFeats, featureTable, len(missing), len(extra), str(sorted(missing or extra)[:5])))
+            sys.exit(1)
         groups = list(gns.keys())
-        X = np.array([[gns[gid][feat] for feat in archFeatureNames] for gid in gns.keys()])
-        #assert all([isinstance(X,numbers.Number) for x in X]), "Data is corrupt, there are non float elements in the group norms (some might be NULL?)"
+        X = np.array([[gns[gid][feat] for feat in archFeatureNames] for gid in groups])
         Xmean = X.mean(axis=0)
         if meanCenter:
             X = X - Xmean
@@ -2035,29 +2049,31 @@ class FeatureRefiner(FeatureGetter):
         dlac.warn("Data being compared to archetypes (groups, feats): %s" % str(X.shape))
 
         #STEP 3 Iterate over archs to calculate similarity
-        sims = {} #holds the architype similarities
-        for archName, archGNs in archGNs.items():
+        sims = {} #holds the archetype similarities
+        for archName, archVals in archGNs.items():
             dlac.warn("calculating for: "+archName)
-            archVector = np.array([archGNs[feat] for feat in archFeatureNames])
+            archVector = np.array([archVals[feat] for feat in archFeatureNames])
             if meanCenter:
-                #archVector = archVector - archVector.mean()
                 archVector = archVector - Xmean
             if standardize:
                 archVector = archVector / archVector.std()
-            sims[archName] = metric(archVector, X).flatten().tolist()#[0]
+            sims[archName] = metric(archVector, X).flatten().tolist()
         dlac.warn({k: len(v) for k, v in sims.items()})
-        
-        ##STEP 4: write the new feature table
+
+        ##STEP 4: write the new feature table (value: number of non-NULL messages in the group, as embedded)
+        sql = self.qb.create_select_query(self.corptable).set_fields([self.correl_field, "count(%s)" % self.message_field]).group_by([self.correl_field])
+        msgCounts = {str(gid): int(n) for gid, n in sql.execute_query()}
         nameLength = max([len(k) for k in sims.keys()])
         featTypeName = "arc_"+archFeatName[:5]+'_'+archCategory[:4]
-        tableName = self.createFeatureTable(featTypeName, "VARCHAR(%d)"%nameLength, 'DOUBLE')
-        #INSERT:
-        #TODO: make this a function!
+        tableName = self.createFeatureTable(featTypeName, "VARCHAR(%d)"%nameLength, 'INTEGER')
+        self.data_engine.disable_table_keys(tableName)
+        wsql = self.qb.create_insert_query(tableName).set_values([("group_id", ""), ("feat", ""), ("value", ""), ("group_norm", "")])
+        num_at_time = 10000
         for archName, sscores in sims.items():
-            wsql = """INSERT INTO """+tableName+""" (group_id, feat, value, group_norm) values (%s, %s, %s, %s)"""
-            rows = [(str(groups[i]), archName, int(np.round(sscores[i])), sscores[i]) for i in range(len(sscores))]
-            #pprint([rows[i] for i in np.random.choice(range(len(rows)), 10, False).tolist()])
-            mm.executeWriteMany(self.corpdb, self.dbCursor, wsql, rows, writeCursor=self.dbConn.cursor(), charset=self.encoding, mysql_config_file=self.mysql_config_file)
+            rows = [(str(groups[i]), archName, msgCounts.get(str(groups[i]), 0), sscores[i]) for i in range(len(sscores))]
+            for start in range(0, len(rows), num_at_time):
+                wsql.execute_query(rows[start:start+num_at_time])
+        self.data_engine.enable_table_keys(tableName)
         dlac.warn("Done Inserting; new table: %s" % tableName)
 
         return tableName

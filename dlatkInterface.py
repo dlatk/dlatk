@@ -737,7 +737,9 @@ order of actions:
                        help='Aggregate feature table by group field (i.e. message_id features by user_ids). Specify new group with --group_by field; old group is whatever was used for the feature table.')
 
     group.add_argument('--feat_archetype_similarity', '--archtype_similarity', type=str, dest='archetypesimilarity', \
-                       default=None, help='Creates a feature table of archetype similarities (provide archetype feature table)')
+                       default=None, help='Creates a feature table of cosine similarities between each group of -f and each archetype '
+                       '(provide the archetype feature table, optionally as DB.feat$...; extract both with the same embedding model, '
+                       'ideally --add_sent_emb_feat).')
     
     group.add_argument('--interpolate_aggregated_feats', '--interpolate_feats', type=float, dest='interpolategroup', default=None,
                        help='Aggregates features from a lower level to new group by field, interpolating across specified amount of days.')

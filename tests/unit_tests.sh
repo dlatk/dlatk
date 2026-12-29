@@ -74,6 +74,13 @@ ARCH_T=${T}_arch
 ARCH_EMB="feat\$minilm\$${ARCH_T}\$construct"
 ARCH_STMT_EMB="feat\$minilm\$${ARCH_T}\$message_id"
 
+# Only one run at a time may use $DB.$T: every run drops and rebuilds the same scratch tables (see drop_scratch).
+# The lock is released when this script exits; it guards only the test scratch tables, not dlatk.
+LOCK="/tmp/dlatk_unit_tests.$DB.$T.lock"
+[ -e "$LOCK" ] || { : > "$LOCK" && chmod a+r "$LOCK"; }
+exec 9<"$LOCK"
+flock -n 9 || { echo "Another unit_tests.sh run is using $DB.$T (lock $LOCK); wait for it to finish."; exit 1; }
+
 mkdir -p "$OUT"
 PASSED=(); FAILED=(); SKIPPED=()
 

@@ -27,7 +27,8 @@ bash tests/unit_tests.sh -h     # all options (-n users, -m messages per user, -
 ```
 
 The tests run on `dla_tutorial.msgs_unittest`, a fixed random sample of 150 users capped at 30 messages
-each, so `msgs` is never modified. Every test ends as **PASS**, **FAIL** or **SKIP**; FAIL and SKIP give a
+each, so `msgs` is never modified. Only one run at a time can use these scratch tables: a second run on the same
+database stops at once with a message (a lock in `/tmp`) instead of dropping the first run's tables. Every test ends as **PASS**, **FAIL** or **SKIP**; FAIL and SKIP give a
 reason and the log to look at, and the script exits non-zero if any test failed. dlatk can exit 0 after an
 error, so each test also checks for the tables or files its step should produce.
 

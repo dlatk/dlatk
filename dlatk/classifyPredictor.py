@@ -78,6 +78,7 @@ from numpy import sqrt, array, std, mean, int64, ceil
 from .mysqlmethods import mysqlMethods as mm
 from .dlaConstants import DEFAULT_RANDOM_SEED, warn
 from .wrappedPCA import WrappedPCA
+from .wrappedSelectFwe import SelectFwe #allows alpha > 1 (scikit-learn >= 1.2 limits it to [0, 1])
 
 # For ROC curves
 try:

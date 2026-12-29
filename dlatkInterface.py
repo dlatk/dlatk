@@ -463,11 +463,11 @@ order of actions:
     group.add_argument('--spearman', action='store_true', dest='spearman',
                        help='Use Spearman R instead of Pearson.')
     group.add_argument('--logistic_reg', '--logistic', '--logistic_regression', action='store_true', dest='logisticReg', default=False,
-                       help='Use logistic regression instead of linear regression. This is better for binary outcomes.')
+                       help='Use logistic regression (with an intercept) instead of linear regression. This is better for binary outcomes.')
     group.add_argument('--cohens_d', action='store_true', dest='cohensd', default=False,
                        help='Report Cohen\'s D with logistic regression instead coefficients (B\'s).')
     group.add_argument('--IDP', '--idp', action='store_true', dest='IDP', default=False,
-                       help='Use IDP instead of linear regression/correlation [only works with binary outcome values]')
+                       help='Use the informative Dirichlet prior log-odds z-score (Monroe et al., 2008) on summed feature counts instead of linear regression/correlation; p from z treats tokens as independent, so it is anti-conservative [only works with binary outcome values]')
     group.add_argument('--AUC', '--auc', action='store_true', dest='auc', default=False,
                        help='Use AUC instead of linear regression/correlation [only works with binary outcome values]')
     group.add_argument('--zScoreGroup', action='store_true', dest='zScoreGroup', default=False,
@@ -1895,7 +1895,7 @@ def runCorrelation(args, s):
                 correls.update({"["+k+"]_0": v for k, v in correls_0.items()})
 
         elif args.IDP:
-            correls = oa.IDP_correlate(fg, outcomeWithOutcome=args.outcomeWithOutcome, includeFreqs=args.showfeatfreqs, blacklist=blacklist, whitelist=whitelist )
+            correls = oa.IDP_correlate(fg, outcomeWithOutcome=args.outcomeWithOutcome, includeFreqs=args.showfeatfreqs, blacklist=blacklist, whitelist=whitelist, p_correction_method=args.p_correction_method)
         elif args.zScoreGroup:
             correls = oa.zScoreGroup(fg, outcomeWithOutcome=args.outcomeWithOutcome, includeFreqs=args.showfeatfreqs, blacklist=blacklist, whitelist=whitelist)
         elif args.auc:

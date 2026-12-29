@@ -85,6 +85,8 @@ Extended tests (run with -x):
  - --smooth_feats (estimators on simulated counts; dense nbL/plnL tables, zero-gap zgnbS), and DLA of age on the
    nb, nbL, zgnb and logodds tables: the nb copies agree with each other, and each finds significant features whose
    correlations agree with the raw table's (tests/check_dla_agreement.py prints significant counts per table)
+ - DLA of gender with --logistic_reg and --IDP (tests/check_dla_binary.py refits the logistic regressions, with an
+   intercept, and recomputes the informative Dirichlet prior z-scores and p-values from counts)
  - DLA with --controls (age controlling for gender) and --make_wordclouds (needs Java)
  - --make_all_topic_wordclouds on a 10-topic slice of the Facebook topics
  - regression and classification with --feature_selection magic_sauce

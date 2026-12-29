@@ -412,6 +412,15 @@ if [ "$EXTENDED" -eq 1 ]; then
         done'
     check smooth_dla "nb copies agree; DLA of age on nb, nbL, zgnb and lo agrees with the raw table's" \
         eval 'smooth_transforms "$NGRAM_FEAT_OCC" && [ "$(grep -c "^dla agreement ok" "$OUT/smooth_dla.log")" -eq 4 ]'
+    # DLA of a binary outcome with --logistic_reg and --IDP (uncorrected p): check_dla_binary.py refits the logistic
+    # regressions (with an intercept) and recomputes the informative Dirichlet prior z-scores from counts
+    run dla_binary eval 'for m in logistic_reg IDP; do
+            bash "$TESTS/correlate.sh" "${COMMON[@]}" -t $T -f "$NGRAM_FEAT_OCC" --outcome_table $OT --outcomes gender \
+                --dla_flags "--$m --no_correction" --output_name "$OUT/dla_binary_$m" || exit 1
+        done &&
+        "$PYTHON_BIN" "$TESTS/check_dla_binary.py" $DB "$NGRAM_FEAT_OCC" "$WORD_FEAT" $GFT $OT $G gender \
+            "$OUT/dla_binary_logistic_reg.csv" "$OUT/dla_binary_IDP.csv"'
+    check dla_binary "--logistic_reg and --IDP statistics match recomputed ones" grep -q '^dla binary ok' "$OUT/dla_binary.log"
     # relf$ values: a row for each row of the table in groups over group_freq_thresh, exactly the filter's
     # features at 0.3, and each group's reliability projected from the logged harmonic mean n-grams per group
     echo "=== reliability_table_values"

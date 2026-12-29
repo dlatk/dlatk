@@ -410,7 +410,7 @@ class OutcomeAnalyzer(OutcomeGetter):
         out['comparative_wc'] = {line[0]: (line[4], 0.0, len(groups), freqsDict[line[0]]) for line in results if line[0] in endFeats}
         return out
 
-    def IDP_correlate(self, featGetter, outcomeWithOutcome = False, includeFreqs = False, useValuesInsteadOfGroupNorm = False, blacklist=None, whitelist = None):
+    def IDP_correlate(self, featGetter, outcomeWithOutcome = False, includeFreqs = False, useValuesInsteadOfGroupNorm = True, blacklist=None, whitelist = None, p_correction_method = 'BH'):
         """
         Informative Dirichlet prior, based on http://pan.oxfordjournals.org/content/16/4/372.full
         Finds the correlations between features and outcomes
@@ -423,15 +423,19 @@ class OutcomeAnalyzer(OutcomeGetter):
         includeFreqs : :obj:`boolean`, optional
             Include the frequency of each feature if True
         useValuesInsteadOfGroupNorm : :obj:`boolean`, optional
-            use value field instead of group_norm
+            use the value field (counts, the default: the prior and its variance are for counts) instead of group_norm
         blacklist : :obj:`list`, optional
             list of feature table fields (str) to ignore
         whitelist : :obj:`list`, optional
             list of feature table fields (str) to include
+        p_correction_method : :obj:`str`, optional
+            correction applied to the two-sided p-values of the z-scores (as in correlateWithFeatures)
 
         Returns
         ------
         out : dict
+            outcome => feature => (z, p, N, CI, freq); p is two-sided from z, treating every token as independent,
+            so it is anti-conservative when groups use words at different rates
 
         """
         out = dict()
@@ -515,7 +519,15 @@ class OutcomeAnalyzer(OutcomeGetter):
                     for reg in whitelist_re:
                         if reg.match(feat):
                             endFeats.add(feat)
-            out[outcome] = {line[0]: (line[4], 0.0, len(outcome_groups), (0.0, 0.0), int(freqs[line[0]])) for line in results if line[0] in endFeats}
+            # two-sided p-value of each z-score (was written as 0.0 for every feature)
+            out[outcome] = {line[0]: (line[4], 2*norm.sf(abs(line[4])), len(outcome_groups), (0.0, 0.0), int(freqs[line[0]])) for line in results if line[0] in endFeats}
+            if p_correction_method.startswith("bonf"):
+                out[outcome] = {k: dlac.bonfPCorrection(tup, len(out[outcome])) for k, tup in out[outcome].items()}
+            elif p_correction_method:
+                pDict = {k: tup[self.p_idx] for k, tup in out[outcome].items()}
+                rDict = {k: tup[self.r_idx] for k, tup in out[outcome].items()}
+                pDict = dlac.pCorrection(pDict, p_correction_method, [0.05, 0.01, 0.001], rDict = rDict)
+                out[outcome] = {k: (tup[self.r_idx], pDict[k]) + tup[self.n_idx:] for k, tup in out[outcome].items()}
 
         return out
 
@@ -657,7 +669,8 @@ class OutcomeAnalyzer(OutcomeGetter):
                         try:
                             means = None
                             if logisticReg or cohensD:
-                                results = sm.Logit(y, X).fit(disp=False) #runs regression
+                                # with an intercept: X is z-scored but y is 0/1, so without one the fit is forced to p = .5
+                                results = sm.Logit(y, sm.add_constant(X, has_constant='add')).fit(disp=False) #runs regression
                                 #add means for each group
                                 means = dlac.meanXperY(X[:,-1], y)
                             else:
@@ -674,7 +687,7 @@ class OutcomeAnalyzer(OutcomeGetter):
                             else: 
                                 tup = (effect_size, results.pvalues[-1], len(y), conf)
 
-                            print(results.summary(outcomeField, sorted(controls.keys())))#debug
+                            print(results.summary(outcomeField, (['const'] if (logisticReg or cohensD) else []) + sorted(controls.keys())))#debug
                         except (ValueError, Exception) as err:
                             mode = 'Logistic regression' if logisticReg else 'OLS'
                             dlac.warn("%s threw ValueError: %s" % (mode,str(err)))
@@ -709,9 +722,9 @@ class OutcomeAnalyzer(OutcomeGetter):
                     results = None
                     try:
                         if logisticReg or cohensD:
-                            # --cohens_d: the significance test is a logistic regression WITH an intercept (plus any controls);
-                            # without one, a rare 0/1 outcome is misfit and its p-values are biased
-                            results = sm.Logit(y, sm.add_constant(X, has_constant='add') if cohensD else X, missing='drop').fit(disp=False)
+                            # --logistic_reg and --cohens_d: the significance test is a logistic regression WITH an intercept
+                            # (plus any controls); without one, a rare 0/1 outcome is misfit and its p-values are biased
+                            results = sm.Logit(y, sm.add_constant(X, has_constant='add'), missing='drop').fit(disp=False)
                         else:
                             results = sm.OLS(y, X).fit() #runs regression
                         # --cohens_d: d uses only the feature (last column of X), so it is uncontrolled even when controls are given
@@ -728,7 +741,7 @@ class OutcomeAnalyzer(OutcomeGetter):
 
                         if outputInteraction:
                             interaction_tuples = {}
-                            c = 1 if cohensD else 0 #--cohens_d added an intercept as the first column, shifting the other params by one
+                            c = 1 if (logisticReg or cohensD) else 0 #the logistic regression's intercept is the first column, shifting the other params by one
                             for i, inter in enumerate(interaction):
                                 interaction_tuples["%s with %s" % (inter, outcomeField)] = (results.params[c+i+len(controls)-len(interaction)], results.pvalues[c+i+len(controls)-len(interaction)], len(y), dlac.conf_interval(results.params[c+i+len(controls)-len(interaction)], len(y)))
                                 interaction_tuples["group_norm * %s from %s" % (inter, outcomeField)] = (results.params[c+i+len(controls)], results.pvalues[c+i+len(controls)], len(y), dlac.conf_interval(results.params[c+i+len(controls)], len(y)))

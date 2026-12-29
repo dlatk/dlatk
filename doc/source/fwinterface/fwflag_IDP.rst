@@ -20,6 +20,17 @@ None
 Details
 =======
 
+The log-odds ratio with an informative Dirichlet prior of Monroe, Colaresi & Quinn (2008), "Fightin' Words". For each
+feature, the counts (the feature table's ``value`` column) are summed over the groups of each outcome class, the prior
+for each class is the feature's count in the whole table scaled to that class's size, and the result is the z-score
+of the difference in log-odds (positive: used more by the class coded 1). The p-value is two-sided from the z-score,
+then corrected with :doc:`fwflag_p_correction` (Benjamini-Hochberg by default).
+
+Because counts are pooled over groups, the z-score treats every token as an independent draw. Groups differ in how
+often they use a word, so the p-values are anti-conservative: on shuffled outcomes many features come out significant.
+Use the z-score to rank features; for significance, use a per-group test (:doc:`fwflag_correlate`, optionally with
+:doc:`fwflag_logistic_reg`).
+
 
 Other Switches
 ==============

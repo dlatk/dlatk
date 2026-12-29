@@ -10,7 +10,7 @@ Switch
 Description
 ===========
 
-Use logistic regression instead of linear regression. This is better for binary outcomes.
+Use logistic regression instead of linear regression. This is better for binary outcomes. The model includes an intercept (plus any :doc:`fwflag_outcome_controls`), so p-values are right for unbalanced outcomes such as a rare class.
 
 Argument and Default Value
 ==========================

@@ -2048,8 +2048,9 @@ class FeatureRefiner(FeatureGetter):
             stmtToArch = {str(mid): archName for mid, archName in stmtGetter.qb.create_select_query(archCorpus).set_fields([self.messageid_field, archCategory]).execute_query()}
             archVectors = dict()
             for mid, stmtVals in stmtGNs.items():
-                if str(mid) in stmtToArch:
-                    archVectors.setdefault(stmtToArch[str(mid)], []).append(np.array([stmtVals[feat] for feat in archFeatureNames]))
+                stmtVector = np.array([stmtVals[feat] for feat in archFeatureNames])
+                if str(mid) in stmtToArch and stmtVector.any(): #skip all-zero (no embedding) statements: their similarity 0 would win the max over negative ones
+                    archVectors.setdefault(stmtToArch[str(mid)], []).append(stmtVector)
         else:
             dlac.warn("ERROR: unknown archetype pooling '%s' (use mean or max)" % pooling)
             sys.exit(1)
@@ -2065,6 +2066,11 @@ class FeatureRefiner(FeatureGetter):
             sys.exit(1)
         groups = list(gns.keys())
         X = np.array([[gns[gid][feat] for feat in archFeatureNames] for gid in groups])
+        hasEmb = X.any(axis=1) #groups without an embedding (e.g. only NULL messages) come back as zeros: leave them out
+        if not hasEmb.all():
+            dlac.warn("leaving out %d groups with no embedding in %s" % ((~hasEmb).sum(), featureTable))
+            X = X[hasEmb]
+            groups = [gid for gid, keep in zip(groups, hasEmb) if keep]
         Xmean = X.mean(axis=0)
         if meanCenter:
             X = X - Xmean

@@ -45,7 +45,7 @@ with `-h` for usage, e.g.
 |---|---|
 | `add_ngrams.sh` | `--add_ngrams` and `--combine_feat_tables`, then optional `--feat_occ_filter` (`--set_p_occ`) and `--feat_colloc_filter` (`--set_pmi_threshold`); `--no_extract` runs only the filters |
 | `add_lex_table.sh` | `--add_lex_table --weighted_lexicon` |
-| `add_embeddings.sh` | `--add_emb_feat` (default model `distilroberta-base`) |
+| `add_embeddings.sh` | `--add_emb_feat` (default model `distilroberta-base`), or `--add_sent_emb_feat` with `--sent` |
 | `correlate.sh` | `--correlate --rmatrix --csv --sort` with tagclouds (topic tagclouds with `--topic_lexicon`), optional `--controls`, `--categories_to_binary`, `--make_wordclouds` |
 | `regression.sh` | `--nfold_test_regression` (default `--model ridgecv --folds 10`), optional `--feature_selection` |
 | `classification.sh` | `--nfold_test_classifiers` (default `--model lr --folds 10`), optional `--categories_to_binary`, `--feature_selection` |
@@ -54,6 +54,7 @@ with `-h` for usage, e.g.
 | `smooth_feats.sh` | `--smooth_feats` for each of `--methods`, optional `--smooth_mu`, `--smooth_log` or `--smooth_sqrt`, `--smooth_zero_gap` |
 | `feat_reliability_filter.sh` | `--feat_reliability_filter`, optional `--set_reliability`; `--table` adds `--create_reliability_table` |
 | `sentence_transformer.sh` | self-contained sentence-transformer embedding test (`--add_sent_emb_feat`) |
+| `archetype_similarity.sh` | `--feat_archetype_similarity` against an archetype embedding table, optional `--pooling max`, `--centering`; `check_archetypes.py` recomputes and checks its output |
 
 `common.sh` holds the setup the helpers share. Example:
 

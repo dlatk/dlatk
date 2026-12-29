@@ -18,8 +18,8 @@
 #
 # Requires: dla_tutorial (msgs, blog_outcomes) and dlatk_lexica (met_a30_2000_*).
 # Extended tests also use Java (wordclouds), langid (language filter), and
-# transformers / sentence-transformers (downloads distilroberta-base on first run); the language filter and sentence-transformer tests are
-# reported as skipped when their dependencies are missing.
+# transformers / sentence-transformers (downloads distilroberta-base and all-MiniLM-L6-v2 on first run); the language
+# filter, sentence-transformer and archetype tests are reported as skipped when their dependencies are missing.
 
 DB=dla_tutorial
 SRC_TABLE=msgs
@@ -69,6 +69,10 @@ EMB_T=${T}_emb
 DEDUP_T=${T}_dd
 DUP_ID_OFFSET=1000000000
 EMB_FEAT="feat\$distilroberta\$${EMB_T}\$${G}"
+ST_MODEL=sentence-transformers/all-MiniLM-L6-v2
+ARCH_T=${T}_arch
+ARCH_EMB="feat\$minilm\$${ARCH_T}\$construct"
+ARCH_STMT_EMB="feat\$minilm\$${ARCH_T}\$message_id"
 
 mkdir -p "$OUT"
 PASSED=(); FAILED=(); SKIPPED=()
@@ -486,6 +490,57 @@ if [ "$EXTENDED" -eq 1 ]; then
         --emb_model $EMB_MODEL --emb_layers 5 --emb_table_name distilroberta
     check transformer_emb "768-dimension embedding feature table populated" \
         eval '[ "$(num_feats "$EMB_FEAT")" = 768 ]'
+
+    # Archetype similarities (--feat_archetype_similarity) with sentence-transformer embeddings: archetypes are the
+    # mean embedding of a few prototype statements per construct (two from Varadarajan et al. 2024, two that should
+    # relate to the blog authors' ages). Checked by recomputing every cosine (tests/check_archetypes.py) for: the
+    # statements themselves (each nearest its own construct; similarity 1 to it with max pooling), the 20-user
+    # slice's messages and users, and users with --archetype_centering.
+    if "$PYTHON_BIN" -c "import sentence_transformers" > /dev/null 2>&1; then
+        mysql "$DB" -e "DROP TABLE IF EXISTS $ARCH_T;
+            CREATE TABLE $ARCH_T (message_id INT PRIMARY KEY, construct VARCHAR(32), message TEXT);
+            INSERT INTO $ARCH_T VALUES
+            (1, 'burden', 'The world would be a better place without me.'), (2, 'burden', 'I add nothing to the world.'),
+            (3, 'burden', 'Things would be better if I was not here.'),
+            (4, 'belong', 'I am alone.'), (5, 'belong', 'I do not fit in anywhere.'), (6, 'belong', 'Everyone hates me.'),
+            (7, 'student', 'I have so much homework due this week.'), (8, 'student', 'Class was so boring today.'),
+            (9, 'student', 'I need to study for my exams.'),
+            (10, 'family', 'My kids kept me up all night.'), (11, 'family', 'We finally paid off the mortgage.'),
+            (12, 'family', 'I had a long meeting at the office.')"
+        # archetypes (per construct and per statement) and the 20-user slice (per message and per user)
+        run archetype_emb bash -c "bash '$TESTS/add_embeddings.sh' ${COMMON[*]} -t $ARCH_T -c construct --sent \
+                --emb_model $ST_MODEL --emb_table_name minilm \
+            && bash '$TESTS/add_embeddings.sh' ${COMMON[*]} -t $ARCH_T -c message_id --sent \
+                --emb_model $ST_MODEL --emb_table_name minilm \
+            && bash '$TESTS/add_embeddings.sh' ${COMMON[*]} -t $EMB_T -c message_id --sent \
+                --emb_model $ST_MODEL --emb_table_name minilm \
+            && bash '$TESTS/add_embeddings.sh' ${COMMON[*]} -t $EMB_T -c user_id --sent \
+                --emb_model $ST_MODEL --emb_table_name minilm"
+        check archetype_emb "sentence-transformer tables for 4 archetypes, 12 statements and the 20-user slice" eval \
+            '[ "$(mysql -Ne "SELECT COUNT(DISTINCT group_id) FROM $DB.\`$ARCH_EMB\`")" = 4 ] && table_nonempty "$ARCH_STMT_EMB" \
+            && table_nonempty "feat\$minilm\$${EMB_T}\$message_id" && table_nonempty "feat\$minilm\$${EMB_T}\$user_id"'
+        # archetype_case NAME TABLE GROUP 'CHECK_OPTIONS' ['HELPER_OPTIONS']: runs the similarity, then checks it
+        # against the embeddings
+        archetype_case() {
+            local name=$1 tbl=$2 grp=$3 copts=$4 hopts=$5 arc=arc
+            [[ "$copts" == *"--pooling max"* ]] && arc=arcmax
+            run $name bash "$TESTS/archetype_similarity.sh" -d $DB -t $tbl -c $grp -f "feat\$minilm\$${tbl}\$${grp}" \
+                --archetypes "$ARCH_EMB" $hopts
+            check $name "similarities match the recomputed cosines" eval \
+                '"$PYTHON_BIN" "$TESTS/check_archetypes.py" $DB $tbl $grp "feat\$minilm\$${tbl}\$${grp}" "$ARCH_EMB" \
+                    "feat\$${arc}_minil_cons\$${tbl}\$${grp}" $copts >> "$OUT/$name.log" 2>&1 \
+                && tail -1 "$OUT/$name.log" | grep -q "archetype similarities ok"'
+        }
+        archetype_case archetype_self_mean $ARCH_T message_id "--self_match"
+        archetype_case archetype_self_max $ARCH_T message_id "--self_match --pooling max" "--pooling max"
+        archetype_case archetype_messages $EMB_T message_id ""
+        archetype_case archetype_users $EMB_T user_id ""
+        archetype_case archetype_users_centered $EMB_T user_id "--centering" "--centering"
+    else
+        for t in archetype_emb archetype_self_mean archetype_self_max archetype_messages archetype_users archetype_users_centered; do
+            echo "=== $t"; skip $t "sentence_transformers not installed"
+        done
+    fi
 
     # Sentence-transformer embeddings (self-contained; builds and drops its own tables).
     # Attempted on any Python version: it works on 3.8 here, and a FAIL says more than a SKIP.

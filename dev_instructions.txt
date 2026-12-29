@@ -93,6 +93,10 @@ Extended tests (run with -x):
    --spam_filter
  - transformer embeddings: --add_emb_feat --emb_model distilroberta-base on 20 users x 5 messages
  - sentence-transformer embeddings (tests/sentence_transformer.sh)
+ - archetype similarities (--feat_archetype_similarity) with all-MiniLM-L6-v2 sentence embeddings of 12 prototype
+   statements for 4 constructs: the statements themselves (each nearest its own construct; similarity 1 to it with
+   --archetype_pooling max), the 20-user slice's messages and users, and users with --archetype_centering; every
+   similarity and message count is recomputed by tests/check_archetypes.py (skipped without sentence_transformers)
 A full run (-x) takes roughly 15 minutes on CPU: about 6.5 for n-gram extraction, 2 for transformer
 embeddings and 1 for sentence transformers; the core tests alone take about 8. With -s, a rerun with -x takes
 about 8 minutes.

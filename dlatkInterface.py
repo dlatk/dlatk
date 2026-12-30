@@ -370,7 +370,7 @@ order of actions:
     group.add_argument('--embedding_layers', '--emb_layers', '--bert_layers', type=int, metavar='LAYER', nargs='+', dest='emblayers', default=None,
                        help='layers from Contextual model to keep.')
     group.add_argument('--embedding_no_context', '--emb_no_context', '--bert_no_context', action='store_true', dest='embnocontext', default=False,
-                       help='encoded without considering context.')
+                       help='embed one word (token) at a time, like a static embedding, then average without special tokens (to compare with contextual embeddings).')
     group.add_argument('--embedding_table_name', '--emb_table_name', dest='embtablename', default=None,
                        help='custom table name')                       
     group.add_argument('--batch_size', dest='batchsize', default=dlac.GPU_BATCH_SIZE, type=int, 

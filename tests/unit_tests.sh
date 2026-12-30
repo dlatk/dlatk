@@ -66,6 +66,7 @@ TOPIC_FEAT="feat\$cat_${TOPIC_CP}_w\$${T}\$${G}\$1gra"
 SMALL_TOPIC_LEX=${T}_topics
 EMB_MODEL=distilroberta-base
 EMB_T=${T}_emb
+NOC_T=${T}_noc
 DEDUP_T=${T}_dd
 DUP_ID_OFFSET=1000000000
 EMB_FEAT="feat\$distilroberta\$${EMB_T}\$${G}"
@@ -502,10 +503,21 @@ if [ "$EXTENDED" -eq 1 ]; then
     mysql "$DB" -e "DROP TABLE IF EXISTS $EMB_T; CREATE TABLE $EMB_T LIKE $T;
         INSERT INTO $EMB_T SELECT m.* FROM $T m
         JOIN (SELECT DISTINCT $G FROM $T ORDER BY $G LIMIT 20) u USING ($G)" && cap_messages $EMB_T 5
-    run transformer_emb bash "$TESTS/add_embeddings.sh" "${COMMON[@]}" -t $EMB_T \
-        --emb_model $EMB_MODEL --emb_layers 5 --emb_table_name distilroberta
-    check transformer_emb "768-dimension embedding feature table populated" \
-        eval '[ "$(num_feats "$EMB_FEAT")" = 768 ]'
+    # check_embeddings.py recomputes 8 users' embeddings from the model
+    run transformer_emb eval 'bash "$TESTS/add_embeddings.sh" "${COMMON[@]}" -t $EMB_T \
+            --emb_model $EMB_MODEL --emb_layers 5 --emb_table_name distilroberta &&
+        "$PYTHON_BIN" "$TESTS/check_embeddings.py" $DB $EMB_T $G "$EMB_FEAT" $EMB_MODEL 5'
+    check transformer_emb "768-dimension embedding feature table populated, matching recomputed embeddings" \
+        eval '[ "$(num_feats "$EMB_FEAT")" = 768 ] && grep -q "^embeddings ok" "$OUT/transformer_emb.log"'
+    # --emb_no_context (every token by itself) on 2 of those users, 2 messages each
+    mysql "$DB" -e "DROP TABLE IF EXISTS $NOC_T; CREATE TABLE $NOC_T LIKE $EMB_T;
+        INSERT INTO $NOC_T SELECT m.* FROM $EMB_T m
+        JOIN (SELECT DISTINCT $G FROM $EMB_T ORDER BY $G LIMIT 2) u USING ($G)" && cap_messages $NOC_T 2
+    run transformer_emb_no_context eval 'bash "$TESTS/add_embeddings.sh" "${COMMON[@]}" -t $NOC_T --no_context \
+            --emb_model $EMB_MODEL --emb_layers 5 --emb_table_name distilroberta &&
+        "$PYTHON_BIN" "$TESTS/check_embeddings.py" $DB $NOC_T $G "feat\$distilroberta\$${NOC_T}\$${G}" $EMB_MODEL 5 --no_context'
+    check transformer_emb_no_context "embeddings match recomputed embeddings of single tokens" \
+        grep -q "^embeddings ok" "$OUT/transformer_emb_no_context.log"
 
     # Archetype similarities (--feat_archetype_similarity) with sentence-transformer embeddings: archetypes are the
     # mean embedding of a few prototype statements per construct (two from Varadarajan et al. 2024, two that should

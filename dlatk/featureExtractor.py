@@ -1318,7 +1318,7 @@ class FeatureExtractor(DLAWorker):
             import torch
             from torch.nn.utils.rnn import pad_sequence
             from transformers import AutoConfig, AutoModel, AutoTokenizer
-            from transformers import TransfoXLTokenizer, TransfoXLModel, BertModel, BertTokenizer, OpenAIGPTModel, OpenAIGPTTokenizer
+            from transformers import BertModel, BertTokenizer, OpenAIGPTModel, OpenAIGPTTokenizer #TransfoXL was removed in transformers 5
             from transformers import GPT2Model, GPT2Tokenizer, XLNetModel, XLNetTokenizer, DistilBertModel, DistilBertTokenizer
             from transformers import RobertaModel, RobertaTokenizer, XLMModel, XLMTokenizer, XLMRobertaModel, XLMRobertaTokenizer
             from transformers import AlbertModel, AlbertTokenizer, T5Model, T5Tokenizer
@@ -1659,7 +1659,7 @@ class FeatureExtractor(DLAWorker):
             import torch
             from torch.nn.utils.rnn import pad_sequence
             from transformers import AutoConfig, AutoModel, AutoTokenizer
-            from transformers import TransfoXLTokenizer, TransfoXLModel, BertModel, BertTokenizer, OpenAIGPTModel, OpenAIGPTTokenizer
+            from transformers import BertModel, BertTokenizer, OpenAIGPTModel, OpenAIGPTTokenizer #TransfoXL was removed in transformers 5
             from transformers import GPT2Model, GPT2Tokenizer, XLNetModel, XLNetTokenizer, DistilBertModel, DistilBertTokenizer
             from transformers import RobertaModel, RobertaTokenizer, XLMModel, XLMTokenizer, XLMRobertaModel, XLMRobertaTokenizer
             from transformers import AlbertModel, AlbertTokenizer, T5Model, T5Tokenizer

@@ -639,7 +639,7 @@ order of actions:
     group.add_argument('--add_embedding', '--add_emb_feat',  '--add_bert', action='store_true', dest='embaddfeat',
                        help='add BERT mean features (optionally add min, max, --bert_model large)')
     group.add_argument('--add_sentence_embedding', '--add_sent_emb_feat',  '--add_sbert', '--add_cosine_emb', '--add_msg_emb', action='store_true', dest='sembaddfeat',
-                       help='add sBERT mean features (optionally add min, max, --bert_model large)')
+                       help='add mean message embeddings from a contrastively trained (sentence-transformers, e.g. sBERT) model; each whole message is embedded (optionally add min, max)')
     group.add_argument('--lexicon_normalization', '--lex_norm', '--dict_norm', action='store_true', help='Use weighting over lexicon terms (instead of over all terms).')
     group.add_argument('--multicategory_normalization', '--liwc_normalization', '--liwc_norm', action='store_true', help='Use weighting over lexicon terms across terms in all categories. Similar to --lexicon_normalization but totals are across all lexicon categories.')
     group.add_argument('--add_outcome_feats', action='store_true', dest='addoutcomefeats',
@@ -1411,8 +1411,11 @@ def runFeatureExtraction(args, s):
         args.feattable = fe.addEmbTable(modelName = args.embmodel, tokenizerName=args.tokenizermodel, modelClass = args.embclass, batchSize=args.batchsize, aggregations=args.embaggs, layersToKeep=args.emblayers if args.emblayers else dlac.DEF_EMB_LAYERS, noContext=args.embnocontext, layerAggregations = args.emblayeraggs, wordAggregations=args.transwordaggs, valueFunc = args.valuefunc, customTableName = args.embtablename, keepMsgFeats = args.embkeepmsg)
     
     if args.sembaddfeat:
+        if args.embnocontext:
+            dlac.warn("--emb_no_context only works with --add_emb_feat, not --add_sent_emb_feat.")
+            sys.exit(1)
         if not fe: fe = FE()
-        args.feattable = fe.addSentenceEmbTable(modelName = args.embmodel, tokenizerName=args.tokenizermodel, modelClass = args.embclass, batchSize=args.batchsize, aggregations=args.embaggs, layersToKeep=args.emblayers if args.emblayers else dlac.DEF_SENT_EMB_LAYERS, noContext=args.embnocontext, layerAggregations = args.emblayeraggs, wordAggregations=args.transwordaggs, valueFunc = args.valuefunc, customTableName = args.embtablename, keepMsgFeats = args.embkeepmsg)
+        args.feattable = fe.addSentenceEmbTable(modelName = args.embmodel, tokenizerName=args.tokenizermodel, modelClass = args.embclass, batchSize=args.batchsize, aggregations=args.embaggs, layersToKeep=args.emblayers if args.emblayers else dlac.DEF_SENT_EMB_LAYERS, layerAggregations = args.emblayeraggs, wordAggregations=args.transwordaggs, valueFunc = args.valuefunc, customTableName = args.embtablename, keepMsgFeats = args.embkeepmsg)
     
 
     if args.addldafeattable:

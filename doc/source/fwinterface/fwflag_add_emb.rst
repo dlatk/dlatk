@@ -18,7 +18,9 @@ Argument and Default Value
 Details
 =======
 
-Each sentence is run in a pair with the next one, and its words' vectors are averaged over the two inputs it is in. The vectors of the special tokens the model puts around a sentence (e.g. BERT's [CLS] and [SEP]) are included in the sentence's average. Sentences are then averaged to messages and messages to groups.
+Each whole message is one input to the model. A message longer than the model's limit (at most 512 tokens) is split into windows of whole sentences, each starting at the sentence boundary that makes it overlap the previous window by closest to 64 tokens; only a sentence too long for a window is cut. A word in two windows gets the average of its two vectors. A message's embedding is the average over its words and the special tokens the model adds (e.g. BERT's [CLS] and [SEP]), and messages are then averaged to groups.
+
+``--add_sent_emb_feat`` is for contrastively trained models (sentence-transformers, named after SentenceBERT). Despite the name it embeds whole messages, not sentences: it uses the model's own pooling and splits long messages in the same way, averaging the windows' embeddings weighted by the number of tokens each adds.
 
 With ``--emb_no_context``, every word (token) is run by itself, like a static embedding, and all of a message's words are averaged, without the special tokens. This is for comparing with the contextual embeddings of the same model.
 

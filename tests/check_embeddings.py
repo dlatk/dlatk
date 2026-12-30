@@ -1,13 +1,14 @@
-"""Checks an --add_emb_feat table (one layer, default aggregations) against the model itself (MySQL, via ~/.my.cnf).
+"""Checks an --add_emb_feat or --add_sent_emb_feat table (one layer, default aggregations) against the model itself (MySQL, via ~/.my.cnf).
 
-Recomputes the embeddings of the first --n groups, one model input at a time: messages split into sentences, each
-sentence run in a pair with the next one, each word's vector averaged over the two inputs its sentence is in, then the
-mean over a sentence's words and the special tokens around it ([CLS], </s>, ...), over sentences, and over messages.
---no_context (for --emb_no_context) runs every token by itself instead, and leaves special tokens out of the mean. The tokenizers library builds the inputs and
-says which positions are words, so this doesn't rely on dlatk's own input ids or positions.
+Recomputes the embeddings of the first --n groups, one model input at a time: each whole message is one input, or
+overlapping windows (FeatureExtractor.messageWindows) if it is too long. Then the mean over a message's words (first
+averaging the vectors of a word in two windows) and special tokens ([CLS], </s>, ...), and over messages. --no_context
+(for --emb_no_context) runs every token by itself instead, and leaves special tokens out of the mean. --sent (for
+--add_sent_emb_feat; LAYER is ignored) averages the sentence-transformer's own embeddings of the windows, weighted by the
+tokens each adds. The tokenizers library builds the inputs, so this doesn't rely on dlatk's own input ids or positions.
 Prints PASS/FAIL lines and 'embeddings ok' when every check passes.
 
-Usage: python3 check_embeddings.py DB MSG_TABLE GROUP_FIELD EMB_TABLE MODEL LAYER [--n 8] [--no_context] [--message_field message]
+Usage: python3 check_embeddings.py DB MSG_TABLE GROUP_FIELD EMB_TABLE MODEL LAYER [--n 8] [--no_context | --sent] [--message_field message]
 """
 import argparse, os, sys
 import numpy as np
@@ -17,6 +18,7 @@ import torch
 from transformers import AutoModel, AutoTokenizer
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 from dlatk import textCleaner as tc
+from dlatk.featureExtractor import FeatureExtractor
 
 ap = argparse.ArgumentParser()
 for a in ('db', 'msg_table', 'group_field', 'emb_table', 'model'):
@@ -24,61 +26,75 @@ for a in ('db', 'msg_table', 'group_field', 'emb_table', 'model'):
 ap.add_argument('layer', type=int)
 ap.add_argument('--n', type=int, default=8)
 ap.add_argument('--no_context', action='store_true')
+ap.add_argument('--sent', action='store_true')
 ap.add_argument('--message_field', default='message')
 args = ap.parse_args()
 
 cur = MySQLdb.connect(db=args.db, read_default_file=os.path.expanduser('~/.my.cnf'), charset='utf8mb4').cursor()
 tokenizer = AutoTokenizer.from_pretrained(args.model)
-model = AutoModel.from_pretrained(args.model, output_hidden_states=True).eval()
-maxToks = tokenizer.max_len_sentences_pair//2
+if args.sent:
+    from sentence_transformers import SentenceTransformer
+    model = SentenceTransformer(args.model).eval()
+else:
+    model = AutoModel.from_pretrained(args.model, output_hidden_states=True).eval()
 backend = tokenizer.backend_tokenizer
 backend.no_truncation() #some tokenizer files (e.g. all-MiniLM-L6-v2) set a length to cut and pad to
 backend.no_padding()
 
-def segments(message):
-    """the message's sentences as tokenizers Encodings, overlong ones split"""
-    segs = []
-    for sent in nltk.sent_tokenize(tc.removeNonUTF8(tc.treatNewlines(message.strip()))):
-        enc = backend.encode(sent, add_special_tokens=False)
-        enc.truncate(1 if args.no_context else maxToks)
-        segs.extend(e for e in [enc] + enc.overflowing if len(e.ids))
-    return segs
+maxToks = min(tokenizer.model_max_length, 512) - tokenizer.num_special_tokens_to_add()
 
-def run(first, second=None):
-    """the layer's vectors for one model input: (first segment and the special tokens around it, which are words, second's words)"""
-    enc = backend.post_process(first, second)
-    inputs = {'input_ids': torch.tensor([enc.ids])}
-    if 'token_type_ids' in tokenizer.model_input_names:
-        inputs['token_type_ids'] = torch.tensor([enc.type_ids])
-    with torch.no_grad():
-        hidden = model(**inputs).hidden_states[args.layer][0].numpy()
-    words = np.flatnonzero(np.array(enc.special_tokens_mask) == 0)
-    assert len(words) == len(first.ids) + (len(second.ids) if second else 0)
-    end = words[len(first.ids)] if second else len(enc.ids)
-    return hidden[:end].copy(), words[:len(first.ids)], hidden[words[len(first.ids):]]
+def messageInputs(message):
+    """the message's tokens (an Encoding without special tokens) and its windows"""
+    sents = nltk.sent_tokenize(tc.removeNonUTF8(tc.treatNewlines(message.strip())))
+    enc = backend.encode(' '.join(sents), add_special_tokens=False)
+    if args.no_context:
+        return enc, [(i, i+1) for i in range(len(enc.ids))]
+    ends = np.cumsum([len(s) + 1 for s in sents]) #characters
+    lengths = np.bincount(np.searchsorted(ends, [b - 1 for _, b in enc.offsets], side='right'), minlength=1) if enc.ids else []
+    return enc, FeatureExtractor.messageWindows([int(n) for n in lengths if n], maxToks)
 
-def messageVector(segs):
-    sents, prev = [], None
-    for i in range(len(segs)):
-        vecs, words, second = run(segs[i], segs[i+1] if i+1 < len(segs) and not args.no_context else None)
-        if prev is not None and len(prev):
-            vecs[words] = (vecs[words] + prev)/2
-        sents.append((vecs[words] if args.no_context else vecs).mean(axis=0))
-        prev = second
-    return np.mean(sents, axis=0)
+def messageVector(enc, windows):
+    words, special, pooled, weights, prevEnd = [[] for _ in enc.ids], [], [], [], 0
+    for start, end in windows:
+        assert 0 < end - start <= maxToks and start <= prevEnd < end
+        single = backend.post_process(enc) #to see which positions are special
+        isSpecial = np.array(single.special_tokens_mask) == 1
+        before = int(np.argmin(isSpecial))
+        ids = single.ids[:before] + enc.ids[start:end] + single.ids[before+len(enc.ids):]
+        inputs = {'input_ids': torch.tensor([ids]), 'attention_mask': torch.ones(1, len(ids), dtype=torch.long)}
+        with torch.no_grad():
+            if args.sent:
+                pooled.append(model(inputs)['sentence_embedding'][0].numpy())
+                weights.append(end - prevEnd)
+            else:
+                if 'token_type_ids' in tokenizer.model_input_names:
+                    types = single.type_ids
+                    inputs['token_type_ids'] = torch.tensor([types[:before] + enc.type_ids[start:end] + types[before+len(enc.ids):]])
+                hidden = model(**inputs).hidden_states[args.layer][0].numpy()
+                for k in range(end - start):
+                    words[start+k].append(hidden[before+k])
+                special.extend(list(hidden[:before]) + list(hidden[before+end-start:]))
+        prevEnd = end
+    assert prevEnd == len(enc.ids)
+    if args.sent:
+        vec = np.average(pooled, axis=0, weights=weights)
+        return vec/np.linalg.norm(vec) if any(type(m).__name__ == 'Normalize' for m in model) else vec
+    return np.mean([np.mean(w, axis=0) for w in words] + ([] if args.no_context else special), axis=0)
 
 cur.execute('SELECT DISTINCT group_id FROM `%s` ORDER BY group_id LIMIT %d' % (args.emb_table, args.n))
 groups = [g for g, in cur.fetchall()]
-errs, numInputs = [], 0
+errs, numMsgs, numInputs, split = [], 0, 0, 0
 for g in groups:
     cur.execute('SELECT `%s` FROM `%s` WHERE `%s` = %%s' % (args.message_field, args.msg_table, args.group_field), (g,))
-    msgs = [s for s in (segments(m) for m, in cur.fetchall() if m is not None) if s]
-    numInputs += sum(len(s) for s in msgs)
-    expected = np.mean([messageVector(s) for s in msgs], axis=0)
+    msgs = [(e, w) for e, w in (messageInputs(m) for m, in cur.fetchall() if m is not None) if w]
+    numMsgs += len(msgs)
+    numInputs += sum(len(w) for _, w in msgs)
+    split += sum(len(w) > 1 for _, w in msgs)
+    expected = np.mean([messageVector(e, w) for e, w in msgs], axis=0)
     cur.execute('SELECT feat, group_norm FROM `%s` WHERE group_id = %%s' % args.emb_table, (g,))
     out = {int(f[:-2]): float(v) for f, v in cur.fetchall()} #feat is the dimension + 'me' (mean over messages)
     errs.append(max(abs(out.get(k, np.inf) - v) for k, v in enumerate(expected)))
 good = bool(errs) and max(errs) < 1e-4
-print('%s embeddings match the ones recomputed for %d groups (%d inputs; max difference %.2g)'
-      % ('PASS' if good else 'FAIL', len(groups), numInputs, max(errs, default=np.inf)))
+print('%s embeddings match the ones recomputed for %d groups (%d messages, %d of them split, %d inputs; max difference %.2g)'
+      % ('PASS' if good else 'FAIL', len(groups), numMsgs, split, numInputs, max(errs, default=np.inf)))
 print('embeddings ok' if good else 'embedding check FAILED')

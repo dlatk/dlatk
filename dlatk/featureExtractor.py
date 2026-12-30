@@ -113,48 +113,60 @@ class FeatureExtractor(DLAWorker):
 
     @staticmethod
     def specialTokenLayout(tokenizer):
-        """where a transformer tokenizer puts its special tokens around one segment and around a pair, for addSpecialTokens
+        """the special tokens a transformer tokenizer puts around a text, for addSpecialTokens
 
-        Returns {1: layout, 2: layout}: per number of segments, (special token ids before, between and after the segments,
-        their token type ids, the segments' token type ids); the types are None if the tokenizer has no token_type_ids
+        Returns (ids before, ids after, token type ids before, token type id of the text, token type ids after); the types
+        are None if the tokenizer has no token_type_ids
         """
-        texts = ['a', 'b']
-        segs = [tokenizer.convert_tokens_to_ids(tokenizer.tokenize(t)) for t in texts]
-        layout = {}
-        for n in (1, 2):
-            encoded = tokenizer(*texts[:n])
-            ids = list(encoded['input_ids'])
-            types = list(encoded['token_type_ids']) if 'token_type_ids' in encoded else None
-            special, specialTypes, segTypes, end = [], [], [], 0
-            for seg in segs[:n]:
-                starts = [i for i in range(end, len(ids)) if ids[i:i+len(seg)] == seg]
-                if not starts:
-                    raise ValueError("Cannot find where %s puts its special tokens" % type(tokenizer).__name__)
-                special.append(ids[end:starts[0]])
-                if types: 
-                    specialTypes.append(types[end:starts[0]])
-                    segTypes.append(types[starts[0]])
-                end = starts[0] + len(seg)
-            special.append(ids[end:])
-            if types: specialTypes.append(types[end:])
-            layout[n] = (special, specialTypes if types else None, segTypes if types else None)
-        return layout
+        text = tokenizer.convert_tokens_to_ids(tokenizer.tokenize('a'))
+        encoded = tokenizer('a')
+        ids = list(encoded['input_ids'])
+        starts = [i for i in range(len(ids)) if ids[i:i+len(text)] == text]
+        if not starts:
+            raise ValueError("Cannot find where %s puts its special tokens" % type(tokenizer).__name__)
+        start, end = starts[0], starts[0] + len(text)
+        if 'token_type_ids' not in encoded:
+            return ids[:start], ids[end:], None, None, None
+        types = list(encoded['token_type_ids'])
+        return ids[:start], ids[end:], types[:start], types[start], types[end:]
 
     @staticmethod
-    def addSpecialTokens(segs, layout):
-        """model input for one or two segments of token ids, given specialTokenLayout's layout
+    def addSpecialTokens(ids, layout):
+        """(input ids, token type ids or None) of a model input for token ids, given specialTokenLayout's layout"""
+        before, after, typesBefore, textType, typesAfter = layout
+        types = None if textType is None else typesBefore + [textType]*len(ids) + typesAfter
+        return before + ids + after, types
 
-        Returns (input ids, token type ids or None, position where each segment starts)
+    @staticmethod
+    def sentencesToIds(sents, tokenizer):
+        """token ids of each of a message's sentences (those with any), as if tokenized together, separated by spaces"""
+        toks = [tokenizer.tokenize(' '+s if i > 0 else s) for i, s in enumerate(sents)]
+        return [tokenizer.convert_tokens_to_ids(t) for t in toks if t]
+
+    @staticmethod
+    def messageWindows(sentLengths, maxTokens, overlap=dlac.EMB_WINDOW_OVERLAP):
+        """splits a message into windows of at most maxTokens tokens, given the number of tokens in each sentence
+
+        Windows are whole sentences, and start at the sentence boundary that makes the overlap with the previous window
+        closest to `overlap` tokens. Only a sentence that is longer than maxTokens is cut (then overlapping by `overlap`).
+        Returns a list of (start, end) token positions; just one if the message fits.
         """
-        special, specialTypes, segTypes = layout[len(segs)]
-        ids = list(special[0])
-        types = list(specialTypes[0]) if segTypes else None
-        starts = []
-        for i, seg in enumerate(segs):
-            starts.append(len(ids))
-            ids += seg + special[i+1]
-            if segTypes: types += [segTypes[i]]*len(seg) + specialTypes[i+1]
-        return ids, types, starts
+        overlap = min(overlap, maxTokens//2)
+        bounds = [0]
+        for length in sentLengths:
+            bounds.append(bounds[-1] + length)
+        windows = []
+        start = end = 0
+        while end < bounds[-1]:
+            if windows:
+                nextEnd = min(b for b in bounds if b > end)
+                starts = [b for b in bounds if start < b <= end and end - b <= maxTokens//2]
+                fitting = [b for b in starts if nextEnd - b <= maxTokens] #the next sentence won't be cut
+                start = min(fitting or starts or [end - overlap], key = lambda b: abs(end - b - overlap))
+            ends = [b for b in bounds if end < b <= start + maxTokens]
+            end = ends[-1] if ends else start + maxTokens
+            windows.append((start, end))
+        return windows
 
     @staticmethod
     def ngramWords(message, tokenizer, use_unicode=dlac.DEF_UNICODE_SWITCH):
@@ -1241,7 +1253,7 @@ class FeatureExtractor(DLAWorker):
         return featureTableName
 
 
-    def addEmbTable(self, modelName, tokenizerName, modelClass=None, batchSize=dlac.GPU_BATCH_SIZE, aggregations = ['mean'], layersToKeep = [8,9,10,11], maxTokensPerSeg=255, noContext=True, layerAggregations = ['concatenate'], wordAggregations = ['mean'], keepMsgFeats = False, customTableName = None, valueFunc = lambda d: d):
+    def addEmbTable(self, modelName, tokenizerName, modelClass=None, batchSize=dlac.GPU_BATCH_SIZE, aggregations = ['mean'], layersToKeep = [8,9,10,11], maxTokensPerSeg=dlac.EMB_MAX_TOKENS, noContext=True, layerAggregations = ['concatenate'], wordAggregations = ['mean'], keepMsgFeats = False, customTableName = None, valueFunc = lambda d: d):
         '''
             Adds transformer embeddings
             ---------------------------
@@ -1358,8 +1370,8 @@ class FeatureExtractor(DLAWorker):
         else:
             tokenizer = MODEL_DICT[SHORTHAND_DICT[tokenizerName]][1].from_pretrained(tokenizerName)
             model = MODEL_DICT[SHORTHAND_DICT[modelName]][0].from_pretrained(modelName, output_hidden_states=True)
-        maxTokensPerSeg = tokenizer.max_len_sentences_pair//2
         specialLayout = FeatureExtractor.specialTokenLayout(tokenizer)
+        maxTokensPerSeg = min(maxTokensPerSeg, tokenizer.model_max_length) - len(specialLayout[0]) - len(specialLayout[1])
         #Fix for gpt2
         pad_token_id = tokenizer.pad_token_id if tokenizer.pad_token_id else 0
         model.eval()
@@ -1433,42 +1445,25 @@ class FeatureExtractor(DLAWorker):
                 if ((message_id not in mids) and (len(messageSents) > 0)):
                     msgs+=1
                     #TODO: preprocess to remove newlines
-                    messageToks = [toks for toks in (tokenizer.tokenize(s) for s in messageSents) if toks]
-                    if not messageToks:
+                    sentIds = FeatureExtractor.sentencesToIds(messageSents, tokenizer)
+                    messageIds = [tokId for ids in sentIds for tokId in ids]
+                    if not messageIds:
                         dlac.warn("Message %s has no tokens. Skipping this...." % str(message_id))
-                    if noContext:#break up to run on one word (token) at a time, like a static embedding:
-                        subMessages = [[[word]] for toks in messageToks for word in toks]
-                    else: #keep context; one submessage; subMessages: [[Sent1, Sent2...]]
-                        subMessages = [messageToks]
+                    if noContext:#run on one word (token) at a time, like a static embedding:
+                        windows = [(i, i+1) for i in range(len(messageIds))]
+                    else: #the whole message, or overlapping windows of its sentences if it is too long
+                        windows = FeatureExtractor.messageWindows([len(ids) for ids in sentIds], maxTokensPerSeg)
+                        if len(windows) > 1 and not lengthWarned:
+                            dlac.warn("AddEmb: Some messages are longer than %d tokens; splitting into overlapping windows" % maxTokensPerSeg)
+                            lengthWarned = True
 
-                    for sentsTok in subMessages: #only matters for noContext)
-                        #print(sentsTok)#debug
-                        #check for overlength:
-                        i = 0
-                        while (i < len(sentsTok)):#while instead of for since array may change size
-                            if len(sentsTok[i]) > maxTokensPerSeg: #If the number of tokens is greater than maxTokenPerSeg in a Sentence, split it
-                                newSegs = [sentsTok[i][j:j+maxTokensPerSeg] for j in range(0, len(sentsTok[i]), maxTokensPerSeg)]    
-                                if not lengthWarned:
-                                    dlac.warn("AddEmb: Some segments are too long; splitting up; first example: %s" % str(newSegs))
-                                    #lengthWarned = True
-                                sentsTok = sentsTok[:i] + newSegs + sentsTok[i+1:]
-                                i+=(len(newSegs) - 1)#skip ahead new segments
-                            i+=1
-
-                        for i in range(len(sentsTok)):
-                            thisPair = sentsTok[i:i+2] #Give two sequences as input
-                            indexedToks, segIds, starts = FeatureExtractor.addSpecialTokens([tokenizer.convert_tokens_to_ids(toks) for toks in thisPair], specialLayout)
-
-                            input_ids.append(torch.tensor(indexedToks, dtype=torch.long))
-                            if segIds is not None:
-                                token_type_ids.append(torch.tensor(segIds, dtype=torch.long))
-                            attention_mask.append(torch.tensor([1]*len(indexedToks), dtype=torch.long))
-
-                            #Collecting, for applying aggregation later: message id; where the first sentence's words start and
-                            #how many there are; where the second's start (or the input ends) and how many there are
-                            len2 = len(thisPair[1]) if len(thisPair)>1 else 0
-                            start2 = starts[1] if len2 else len(indexedToks)
-                            message_id_seq.append([message_id, starts[0], len(thisPair[0]), start2, len2])
+                    for start, end in windows:
+                        indexedToks, segIds = FeatureExtractor.addSpecialTokens(messageIds[start:end], specialLayout)
+                        input_ids.append(torch.tensor(indexedToks, dtype=torch.long))
+                        if segIds is not None:
+                            token_type_ids.append(torch.tensor(segIds, dtype=torch.long))
+                        attention_mask.append(torch.tensor([1]*len(indexedToks), dtype=torch.long))
+                        message_id_seq.append([message_id, start, end])
                 
                 if msgs % int(dlac.PROGRESS_AFTER_ROWS/5) == 0: #progress update
                     dlac.warn("Messages Read: %.2f k" % (msgs/1000.0))
@@ -1516,21 +1511,31 @@ class FeatureExtractor(DLAWorker):
                     
                 encSelectLayers.append(np.transpose(np.array(encSelectLayers_temp),(1,2,3,0)))
 
-            msg_rep = [] #per message, a list of sentences; shape of each: (seq len, hidden dim, #layers)
+            msg_rep = [] #per message, a list with its tokens' vectors; shape: (seq len, hidden dim, #layers)
             msg_rep_ids = [] #the message_id of each msg_rep
-            for i, (message_id, start1, len1, start2, len2) in enumerate(message_id_seq):
-                #Every sentence is first in one input: use its words and the special tokens around it ([CLS], [SEP], ...) from there
-                sentEnc = encSelectLayers[i//batch_size][i%batch_size, :start2].copy()
-                if i > 0 and message_id_seq[i-1][0] == message_id: 
-                    _, _, _, prevStart2, prevLen2 = message_id_seq[i-1]
-                    if prevLen2 > 0: #also second in the previous input: average its words over the two
-                        prevEnc = encSelectLayers[(i-1)//batch_size][(i-1)%batch_size, prevStart2:prevStart2+prevLen2]
-                        sentEnc[start1:start1+len1] = (prevEnc + sentEnc[start1:start1+len1])/2
-                else:
-                    msg_rep.append([])
-                    msg_rep_ids.append(message_id)
-                if noContext: sentEnc = sentEnc[start1:start1+len1] #just the word, as with a static embedding
-                msg_rep[-1].append(sentEnc)
+            numBefore = len(specialLayout[0])
+            i = 0
+            while i < len(message_id_seq):
+                message_id = message_id_seq[i][0]
+                numInputs = 1
+                while i + numInputs < len(message_id_seq) and message_id_seq[i+numInputs][0] == message_id: numInputs += 1
+                specialEnc = []
+                for k in range(i, i+numInputs):
+                    _, start, end = message_id_seq[k]
+                    enc = encSelectLayers[k//batch_size][k%batch_size]
+                    if k == i: 
+                        numToks = message_id_seq[i+numInputs-1][2]
+                        wordSum = np.zeros((numToks,) + enc.shape[1:], dtype=enc.dtype)
+                        wordCount = np.zeros((numToks, 1, 1), dtype=enc.dtype)
+                    wordSum[start:end] += enc[numBefore:numBefore+end-start]
+                    wordCount[start:end] += 1
+                    specialEnc.extend([enc[:numBefore], enc[numBefore+end-start:numBefore+end-start+len(specialLayout[1])]])
+                #words in more than one window: the mean of their vectors; then the special tokens ([CLS], [SEP], ...) of each window
+                msgEnc = wordSum / wordCount
+                if not noContext: msgEnc = np.concatenate([msgEnc] + specialEnc, axis=0) #no context: just the words, as with static embeddings
+                msg_rep.append([msgEnc])
+                msg_rep_ids.append(message_id)
+                i += numInputs
 
             #Layer aggregation followed by word aggregation
             user_rep = [] #(num msgs, hidden_dim, lagg)
@@ -1599,7 +1604,7 @@ class FeatureExtractor(DLAWorker):
 
 
 
-    def addSentenceEmbTable(self, modelName, tokenizerName, modelClass=None, batchSize=dlac.GPU_BATCH_SIZE, aggregations = ['mean'], layersToKeep = [8,9,10,11], maxTokensPerSeg=255, noContext=True, layerAggregations = ['concatenate'], wordAggregations = ['mean'], keepMsgFeats = False, customTableName = None, valueFunc = lambda d: d):
+    def addSentenceEmbTable(self, modelName, tokenizerName, modelClass=None, batchSize=dlac.GPU_BATCH_SIZE, aggregations = ['mean'], layersToKeep = [8,9,10,11], layerAggregations = ['concatenate'], wordAggregations = ['mean'], keepMsgFeats = False, customTableName = None, valueFunc = lambda d: d):
         '''
             Adds sentence transformer embeddings
             ---------------------------
@@ -1615,7 +1620,6 @@ class FeatureExtractor(DLAWorker):
                 batchSize (int): batch size for GPU processing
         '''
         
-        sentTruncationWarning = False
 
         def parse_layers(layers, num_hidden_layers):
             """
@@ -1632,40 +1636,6 @@ class FeatureExtractor(DLAWorker):
             layers = sorted(list(set(layers)))
 
             return layers
-
-        def tokenizeWithLengthWarning(text, tokenizer):
-            nonlocal sentTruncationWarning
-            max_length = tokenizer.model_max_length
-            if max_length > 1_000_000:  # arbitrary large sentinel cutoff
-                max_length = 512
-            try: 
-                tokens = tokenizer(
-                    text,
-                    return_tensors="pt",
-                    truncation=True,
-                    max_length=max_length,
-                )
-                if cuda:
-                    tokens = tokens.to('cuda')
-            except OverflowError:
-                print("=== OVERFLOW DETECTED ===")
-                print(f"Type: {type(text)}")
-                if isinstance(text, list):
-                    for idx, t in enumerate(text):
-                        print(f"[{idx}] Length (chars): {len(t)}")
-                        print(f"Content preview: {t[:500]}{'...' if len(t) > 500 else ''}")
-                else:
-                    print(f"Length (chars): {len(text)}")
-                    print(f"Content preview: {text[:500]}{'...' if len(text) > 500 else ''}")
-                raise
-            if not sentTruncationWarning:
-                # Check if truncation occurred
-                num_tokens = len(tokenizer.encode(text, add_special_tokens=True))
-                if num_tokens > max_length:
-                    print("Warning: Truncation occurred for input: ", text[:40], "... Not Warning again")
-                    sentTruncationWarning = True
-
-            return tokens
 
         def addSentTokenized(messageRows):
 
@@ -1707,6 +1677,9 @@ class FeatureExtractor(DLAWorker):
         tokenizerName = modelName if tokenizerName is None else tokenizerName
         tokenizer = AutoTokenizer.from_pretrained(tokenizerName)
         model = SentenceTransformer(modelName)
+        specialLayout = FeatureExtractor.specialTokenLayout(tokenizer)
+        maxTokens = tokenizer.model_max_length if tokenizer.model_max_length <= 1_000_000 else dlac.EMB_MAX_TOKENS #larger: no limit set
+        maxTokens -= len(specialLayout[0]) + len(specialLayout[1])
 
         #Fix for gpt2
         pad_token_id = tokenizer.pad_token_id if tokenizer.pad_token_id else 0
@@ -1726,13 +1699,11 @@ class FeatureExtractor(DLAWorker):
 
         #TODO: Change the model name later
         #NOC NOT IMPLEMENTED
-        noc = ''
-        if noContext: noc = 'noc_'#adds noc to name if no context
         if customTableName is None:
             modelName = modelName.split('/')[-1] if '/' in modelName else modelName
             modelPieces = modelName.split('-')
             modelNameShort = modelPieces[0] + '_' + '_'.join([s[:2] for s in modelPieces[1:]])\
-                            + '_' + noc+''.join([str(ag[:2]) for ag in aggregations])+'L'+'L'.join([str(l) for l in layersToKeep])+''.join([str(ag[:2]) for ag in layerAggregations]) + 'n'
+                            + '_' + ''.join([str(ag[:2]) for ag in aggregations])+'L'+'L'.join([str(l) for l in layersToKeep])+''.join([str(ag[:2]) for ag in layerAggregations]) + 'n'
         else:
             modelNameShort = customTableName
 
@@ -1756,7 +1727,6 @@ class FeatureExtractor(DLAWorker):
             #user_id
             cf_id = cfRow[0]
             mids = set() #currently seen message ids
-            midList = [] #only for keepMsgFeats
 
             #grab sents by messages for that correl field:
             messageRows = self.getMessagesForCorrelField(cf_id, messageTable = sentTable, warnMsg=True)
@@ -1764,7 +1734,6 @@ class FeatureExtractor(DLAWorker):
                 messageRows = addSentTokenized(messageRows)
             
             input_sents = []
-            token_type_ids = []
             attention_mask = []
             message_id_seq = []
 
@@ -1786,18 +1755,25 @@ class FeatureExtractor(DLAWorker):
 
                 if ((message_id not in mids) and (len(messageSents) > 0)):
                     msgs+=1
-                    i = 0
-                    messageSents = ' '.join(messageSents)
-                    tokens = tokenizeWithLengthWarning(messageSents, tokenizer)
-                    input_sents.append(torch.tensor(tokens['input_ids'], dtype=torch.long).squeeze(0))
-                    attention_mask.append(tokens['attention_mask'].squeeze(0))
-                    message_id_seq.append([message_id, len(tokens)])
+                    sentIds = FeatureExtractor.sentencesToIds(messageSents, tokenizer)
+                    messageIds = [tokId for ids in sentIds for tokId in ids]
+                    if not messageIds:
+                        dlac.warn("Message %s has no tokens. Skipping this...." % str(message_id))
+                    windows = FeatureExtractor.messageWindows([len(ids) for ids in sentIds], maxTokens)
+                    if len(windows) > 1 and not lengthWarned:
+                        dlac.warn("AddSentEmb: Some messages are longer than %d tokens; averaging the embeddings of overlapping windows" % maxTokens)
+                        lengthWarned = True
+                    prevEnd = 0
+                    for start, end in windows:
+                        input_sents.append(torch.tensor(FeatureExtractor.addSpecialTokens(messageIds[start:end], specialLayout)[0], dtype=torch.long))
+                        attention_mask.append(torch.ones(len(input_sents[-1]), dtype=torch.long))
+                        message_id_seq.append([message_id, end - prevEnd]) #tokens not in the previous window: the window's weight
+                        prevEnd = end
 
                 
                 if msgs % int(dlac.PROGRESS_AFTER_ROWS/5) == 0: #progress update
                     dlac.warn("Messages Read: %.2f k" % (msgs/1000.0))
                 mids.add(message_id)
-                midList.append(message_id)
             
             if(input_sents == []):
                 dlac.warn("Warning: Empty message")
@@ -1842,8 +1818,22 @@ class FeatureExtractor(DLAWorker):
 
                 encSelectLayers.append(np.transpose(np.array(encSelectLayers_temp),(1,2,0)))
 
-            i = 0
-            msg_rep = encSelectLayers
+            #one vector per message (messages, hidden dim, #layers): the mean of its windows, weighted by the tokens each adds
+            window_rep = np.concatenate(encSelectLayers, axis=0)
+            msg_rep_ids = list(dict.fromkeys(message_id for message_id, _ in message_id_seq))
+            msgIndex = {message_id: i for i, message_id in enumerate(msg_rep_ids)}
+            sums = np.zeros((len(msg_rep_ids),) + window_rep.shape[1:], dtype=window_rep.dtype)
+            weights = np.zeros((len(msg_rep_ids), 1, 1), dtype=window_rep.dtype)
+            numWindows = Counter(message_id for message_id, _ in message_id_seq)
+            for (message_id, weight), rep in zip(message_id_seq, window_rep):
+                if numWindows[message_id] == 1: weight = 1 #keep its vector exactly
+                sums[msgIndex[message_id]] += weight*rep
+                weights[msgIndex[message_id]] += weight
+            message_rep = sums/weights
+            if len(model) > 2 and type(model[2]).__name__ == 'Normalize': #back to length 1, like messages with one window
+                for i, message_id in enumerate(msg_rep_ids):
+                    if numWindows[message_id] > 1: message_rep[i] /= np.linalg.norm(message_rep[i], axis=0, keepdims=True)
+            msg_rep = [message_rep]
             
             #Layer aggregation followed by word aggregation
             user_rep = []
@@ -1865,7 +1855,7 @@ class FeatureExtractor(DLAWorker):
                 embFeats = dict()
                 if keepMsgFeats: #just store message embeddings
                     embRows = []
-                    for mid, msg in zip(midList, user_rep):
+                    for mid, msg in zip(msg_rep_ids, user_rep):
                         embRows.extend([(str(mid), str(k), v, valueFunc(v)) for (k, v) in enumerate(msg)])
                     wsql = """INSERT INTO """+embTableName+""" (group_id, feat, value, group_norm) values (%s, %s, %s, %s)"""
                     mm.executeWriteMany(self.corpdb, self.dbCursor, wsql, embRows, writeCursor=self.dbConn.cursor(), charset=self.encoding, use_unicode=self.use_unicode, mysql_config_file=self.mysql_config_file)

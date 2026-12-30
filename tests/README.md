@@ -46,7 +46,7 @@ with `-h` for usage, e.g.
 |---|---|
 | `add_ngrams.sh` | `--add_ngrams` and `--combine_feat_tables`, then optional `--feat_occ_filter` (`--set_p_occ`) and `--feat_colloc_filter` (`--set_pmi_threshold`); `--no_extract` runs only the filters |
 | `add_lex_table.sh` | `--add_lex_table --weighted_lexicon` |
-| `add_embeddings.sh` | `--add_emb_feat` (default model `distilroberta-base`), or `--add_sent_emb_feat` with `--sent`; optional `--no_context`; `check_embeddings.py` recomputes and checks `--add_emb_feat` output |
+| `add_embeddings.sh` | `--add_emb_feat` (default model `distilroberta-base`), or `--add_sent_emb_feat` with `--sent`; optional `--no_context`; `check_embeddings.py` recomputes and checks the output of both |
 | `correlate.sh` | `--correlate --rmatrix --csv --sort` with tagclouds (topic tagclouds with `--topic_lexicon`), optional `--controls`, `--categories_to_binary`, `--make_wordclouds`, `--dla_flags` (e.g. `'--logistic_reg --no_correction'`; `check_dla_binary.py` checks `--logistic_reg` and `--IDP` output) |
 | `regression.sh` | `--nfold_test_regression` (default `--model ridgecv --folds 10`), optional `--feature_selection` |
 | `classification.sh` | `--nfold_test_classifiers` (default `--model lr --folds 10`), optional `--categories_to_binary`, `--feature_selection` |

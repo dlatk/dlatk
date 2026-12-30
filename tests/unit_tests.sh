@@ -543,10 +543,12 @@ if [ "$EXTENDED" -eq 1 ]; then
             && bash '$TESTS/add_embeddings.sh' ${COMMON[*]} -t $EMB_T -c message_id --sent \
                 --emb_model $ST_MODEL --emb_table_name minilm \
             && bash '$TESTS/add_embeddings.sh' ${COMMON[*]} -t $EMB_T -c user_id --sent \
-                --emb_model $ST_MODEL --emb_table_name minilm"
-        check archetype_emb "sentence-transformer tables for 4 archetypes, 12 statements and the 20-user slice" eval \
+                --emb_model $ST_MODEL --emb_table_name minilm \
+            && '$PYTHON_BIN' '$TESTS/check_embeddings.py' $DB $EMB_T user_id 'feat\$minilm\$${EMB_T}\$user_id' $ST_MODEL -1 --sent"
+        check archetype_emb "sentence-transformer tables for 4 archetypes, 12 statements and the 20-user slice, matching recomputed embeddings" eval \
             '[ "$(mysql -Ne "SELECT COUNT(DISTINCT group_id) FROM $DB.\`$ARCH_EMB\`")" = 4 ] && table_nonempty "$ARCH_STMT_EMB" \
-            && table_nonempty "feat\$minilm\$${EMB_T}\$message_id" && table_nonempty "feat\$minilm\$${EMB_T}\$user_id"'
+            && table_nonempty "feat\$minilm\$${EMB_T}\$message_id" && table_nonempty "feat\$minilm\$${EMB_T}\$user_id" \
+            && grep -q "^embeddings ok" "$OUT/archetype_emb.log"'
         # archetype_case NAME TABLE GROUP 'CHECK_OPTIONS' ['HELPER_OPTIONS']: runs the similarity, then checks it
         # against the embeddings
         archetype_case() {

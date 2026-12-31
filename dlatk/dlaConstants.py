@@ -159,6 +159,7 @@ DEF_EMB_LAYER_AGGREGATION=['concatenate']
 DEF_EMB_LAYERS=[-2]
 DEF_SENT_EMB_LAYERS=[-1]
 EMB_MAX_TOKENS = 2048 #longest transformer input (with special tokens) if the model takes that many; longer messages are split into overlapping windows
+OLD_EMB_MAX_TOKENS = 512 #--add_emb_feat's limit before --emb_max_tokens was added (to warn about the change)
 EMB_WINDOW_OVERLAP = 64 #tokens windows aim to overlap by (they start at the sentence boundary closest to it)
 DEF_TRANS_WORD_AGGREGATION = ['mean']
 GPU_BATCH_SIZE = 32

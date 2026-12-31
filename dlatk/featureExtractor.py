@@ -1417,6 +1417,7 @@ class FeatureExtractor(DLAWorker):
             tokenizer = MODEL_DICT[SHORTHAND_DICT[tokenizerName]][1].from_pretrained(tokenizerName)
             model = MODEL_DICT[SHORTHAND_DICT[modelName]][0].from_pretrained(modelName, output_hidden_states=True)
         specialLayout = FeatureExtractor.specialTokenLayout(tokenizer)
+        maxTokensAsked = maxTokensPerSeg
         maxTokensPerSeg = FeatureExtractor.textTokensPerInput(maxTokensPerSeg, tokenizer, model, specialLayout)
         #Fix for gpt2
         pad_token_id = tokenizer.pad_token_id if tokenizer.pad_token_id else 0
@@ -1458,6 +1459,9 @@ class FeatureExtractor(DLAWorker):
         dlac.warn("finding messages for %d '%s's"%(len(cfRows), self.correl_field))
         self.data_engine.disable_table_keys(embTableName)#for faster, when enough space for repair by sorting
         lengthWarned = False #whether the length warning has been printed yet
+        #tokens of text above which messages were split before the default limit was raised; None: nothing to warn about
+        oldMaxTokens = dlac.OLD_EMB_MAX_TOKENS - len(specialLayout[0]) - len(specialLayout[1])
+        if noContext or maxTokensAsked != dlac.EMB_MAX_TOKENS or maxTokensPerSeg <= oldMaxTokens: oldMaxTokens = None
         #Each User: ( #message aggregations, #layers, #Word aggregations, hidden size)
         for cfRow in cfRows:
             #user_id
@@ -1495,6 +1499,12 @@ class FeatureExtractor(DLAWorker):
                     messageIds = [tokId for ids in sentIds for tokId in ids]
                     if not messageIds:
                         dlac.warn("Message %s has no tokens. Skipping this...." % str(message_id))
+                    if oldMaxTokens is not None and len(messageIds) > oldMaxTokens:
+                        dlac.warn("WARNING: found a message longer than %d tokens. The default maximum changed from %d to %d tokens per model input, "
+                                  "so aggregates of message embeddings will differ slightly from tables made with the old maximum. "
+                                  "To go back to it, add: --emb_max_tokens %d"
+                                  % (dlac.OLD_EMB_MAX_TOKENS, dlac.OLD_EMB_MAX_TOKENS, dlac.EMB_MAX_TOKENS, dlac.OLD_EMB_MAX_TOKENS))
+                        oldMaxTokens = None #just once
                     if noContext:#run on one word (token) at a time, like a static embedding:
                         windows = [(i, i+1) for i in range(len(messageIds))]
                     else: #the whole message, or overlapping windows of its sentences if it is too long

@@ -169,6 +169,23 @@ class FeatureExtractor(DLAWorker):
         return windows
 
     @staticmethod
+    def modelMaxTokens(tokenizer, model):
+        """longest input (with special tokens) a transformer takes: the smaller of its tokenizer's and its config's limits
+
+        Either can be missing (tokenizers then give a huge number); returns None if both are (e.g. XLNet).
+        """
+        limits = []
+        if tokenizer.model_max_length <= 1_000_000: 
+            limits.append(tokenizer.model_max_length)
+        positions = getattr(model.config, 'max_position_embeddings', None)
+        if positions and positions > 0:
+            #RoBERTa-style models number positions from padding_idx + 1, so they have 514 for 512 tokens:
+            reserved = [m.padding_idx + 1 for name, m in model.named_modules() if name.endswith('position_embeddings')
+                        and getattr(m, 'padding_idx', None) is not None and getattr(m, 'num_embeddings', None) == positions]
+            limits.append(positions - max(reserved, default=0))
+        return min(limits) if limits else None
+
+    @staticmethod
     def tokenBatches(lengths, batchSize):
         """splits model inputs into batches, given the number of tokens in each; returns lists of indices into lengths
 
@@ -1387,7 +1404,7 @@ class FeatureExtractor(DLAWorker):
             tokenizer = MODEL_DICT[SHORTHAND_DICT[tokenizerName]][1].from_pretrained(tokenizerName)
             model = MODEL_DICT[SHORTHAND_DICT[modelName]][0].from_pretrained(modelName, output_hidden_states=True)
         specialLayout = FeatureExtractor.specialTokenLayout(tokenizer)
-        maxTokensPerSeg = min(maxTokensPerSeg, tokenizer.model_max_length) - len(specialLayout[0]) - len(specialLayout[1])
+        maxTokensPerSeg = min(maxTokensPerSeg, FeatureExtractor.modelMaxTokens(tokenizer, model) or maxTokensPerSeg) - len(specialLayout[0]) - len(specialLayout[1])
         #Fix for gpt2
         pad_token_id = tokenizer.pad_token_id if tokenizer.pad_token_id else 0
         model.eval()
@@ -1694,7 +1711,7 @@ class FeatureExtractor(DLAWorker):
         tokenizer = AutoTokenizer.from_pretrained(tokenizerName)
         model = SentenceTransformer(modelName)
         specialLayout = FeatureExtractor.specialTokenLayout(tokenizer)
-        maxTokens = tokenizer.model_max_length if tokenizer.model_max_length <= 1_000_000 else dlac.EMB_MAX_TOKENS #larger: no limit set
+        maxTokens = FeatureExtractor.modelMaxTokens(tokenizer, model[0].auto_model) or dlac.EMB_MAX_TOKENS
         maxTokens -= len(specialLayout[0]) + len(specialLayout[1])
 
         #Fix for gpt2

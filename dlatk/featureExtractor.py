@@ -186,6 +186,18 @@ class FeatureExtractor(DLAWorker):
         return min(limits) if limits else None
 
     @staticmethod
+    def textTokensPerInput(maxTokens, tokenizer, model, layout):
+        """tokens of text per input: maxTokens, or the model's limit if smaller, minus the special tokens in layout"""
+        modelMax = FeatureExtractor.modelMaxTokens(tokenizer, model)
+        textTokens = min(maxTokens, modelMax or maxTokens) - len(layout[0]) - len(layout[1])
+        if textTokens < 1:
+            dlac.warn("--emb_max_tokens %d leaves no room for text next to the model's special tokens" % maxTokens)
+            sys.exit(1)
+        dlac.warn("Model inputs have at most %d tokens (--emb_max_tokens %d; the model's limit is %s)"
+                  % (min(maxTokens, modelMax or maxTokens), maxTokens, modelMax or 'not set'))
+        return textTokens
+
+    @staticmethod
     def tokenBatches(lengths, batchSize):
         """splits model inputs into batches, given the number of tokens in each; returns lists of indices into lengths
 
@@ -1299,6 +1311,7 @@ class FeatureExtractor(DLAWorker):
                 layerAggregations (List[str]): Aggregation to apply over transformer layers' representations
                 keepMsgFeats (bool): Store message level transformer representations
                 customTableName (str): custom feature table name (if None, then it will be generated automatically)
+                maxTokensPerSeg (int): longest model input, with special tokens (capped by the model's limit); longer messages are split
                 batchSize (int): most inputs per batch (fewer if they are long; see tokenBatches)
         '''
         
@@ -1404,7 +1417,7 @@ class FeatureExtractor(DLAWorker):
             tokenizer = MODEL_DICT[SHORTHAND_DICT[tokenizerName]][1].from_pretrained(tokenizerName)
             model = MODEL_DICT[SHORTHAND_DICT[modelName]][0].from_pretrained(modelName, output_hidden_states=True)
         specialLayout = FeatureExtractor.specialTokenLayout(tokenizer)
-        maxTokensPerSeg = min(maxTokensPerSeg, FeatureExtractor.modelMaxTokens(tokenizer, model) or maxTokensPerSeg) - len(specialLayout[0]) - len(specialLayout[1])
+        maxTokensPerSeg = FeatureExtractor.textTokensPerInput(maxTokensPerSeg, tokenizer, model, specialLayout)
         #Fix for gpt2
         pad_token_id = tokenizer.pad_token_id if tokenizer.pad_token_id else 0
         model.eval()
@@ -1637,7 +1650,7 @@ class FeatureExtractor(DLAWorker):
 
 
 
-    def addSentenceEmbTable(self, modelName, tokenizerName, modelClass=None, batchSize=dlac.GPU_BATCH_SIZE, aggregations = ['mean'], layersToKeep = [8,9,10,11], layerAggregations = ['concatenate'], wordAggregations = ['mean'], keepMsgFeats = False, customTableName = None, valueFunc = lambda d: d):
+    def addSentenceEmbTable(self, modelName, tokenizerName, modelClass=None, batchSize=dlac.GPU_BATCH_SIZE, aggregations = ['mean'], layersToKeep = [8,9,10,11], maxTokensPerSeg=dlac.EMB_MAX_TOKENS, layerAggregations = ['concatenate'], wordAggregations = ['mean'], keepMsgFeats = False, customTableName = None, valueFunc = lambda d: d):
         '''
             Adds sentence transformer embeddings
             ---------------------------
@@ -1650,6 +1663,7 @@ class FeatureExtractor(DLAWorker):
                 layerAggregations (List[str]): Aggregation to apply over transformer layers' representations
                 keepMsgFeats (bool): Store message level transformer representations
                 customTableName (str): custom feature table name (if None, then it will be generated automatically)
+                maxTokensPerSeg (int): longest model input, with special tokens (capped by the model's limit); longer messages are split
                 batchSize (int): most inputs per batch (fewer if they are long; see tokenBatches)
         '''
         
@@ -1711,8 +1725,7 @@ class FeatureExtractor(DLAWorker):
         tokenizer = AutoTokenizer.from_pretrained(tokenizerName)
         model = SentenceTransformer(modelName)
         specialLayout = FeatureExtractor.specialTokenLayout(tokenizer)
-        maxTokens = FeatureExtractor.modelMaxTokens(tokenizer, model[0].auto_model) or dlac.EMB_MAX_TOKENS
-        maxTokens -= len(specialLayout[0]) + len(specialLayout[1])
+        maxTokensPerSeg = FeatureExtractor.textTokensPerInput(maxTokensPerSeg, tokenizer, model[0].auto_model, specialLayout)
 
         #Fix for gpt2
         pad_token_id = tokenizer.pad_token_id if tokenizer.pad_token_id else 0
@@ -1792,9 +1805,9 @@ class FeatureExtractor(DLAWorker):
                     messageIds = [tokId for ids in sentIds for tokId in ids]
                     if not messageIds:
                         dlac.warn("Message %s has no tokens. Skipping this...." % str(message_id))
-                    windows = FeatureExtractor.messageWindows([len(ids) for ids in sentIds], maxTokens)
+                    windows = FeatureExtractor.messageWindows([len(ids) for ids in sentIds], maxTokensPerSeg)
                     if len(windows) > 1 and not lengthWarned:
-                        dlac.warn("AddSentEmb: Some messages are longer than %d tokens; averaging the embeddings of overlapping windows" % maxTokens)
+                        dlac.warn("AddSentEmb: Some messages are longer than %d tokens; averaging the embeddings of overlapping windows" % maxTokensPerSeg)
                         lengthWarned = True
                     prevEnd = 0
                     for start, end in windows:

@@ -518,6 +518,12 @@ if [ "$EXTENDED" -eq 1 ]; then
         "$PYTHON_BIN" "$TESTS/check_embeddings.py" $DB $NOC_T $G "feat\$distilroberta\$${NOC_T}\$${G}" $EMB_MODEL 5 --no_context'
     check transformer_emb_no_context "embeddings match recomputed embeddings of single tokens" \
         grep -q "^embeddings ok" "$OUT/transformer_emb_no_context.log"
+    # --emb_max_tokens (messages split into windows) on the same slice; the checker line must report split messages
+    run transformer_emb_max_tokens eval 'bash "$TESTS/add_embeddings.sh" "${COMMON[@]}" -t $NOC_T --max_tokens 48 \
+            --emb_model $EMB_MODEL --emb_layers 5 --emb_table_name distilroberta48 &&
+        "$PYTHON_BIN" "$TESTS/check_embeddings.py" $DB $NOC_T $G "feat\$distilroberta48\$${NOC_T}\$${G}" $EMB_MODEL 5 --max_tokens 48'
+    check transformer_emb_max_tokens "messages are split at 48 tokens, matching recomputed embeddings" \
+        eval 'grep -q "^embeddings ok" "$OUT/transformer_emb_max_tokens.log" && grep -q "[1-9][0-9]* of them split" "$OUT/transformer_emb_max_tokens.log"'
 
     # Archetype similarities (--feat_archetype_similarity) with sentence-transformer embeddings: archetypes are the
     # mean embedding of a few prototype statements per construct (two from Varadarajan et al. 2024, two that should

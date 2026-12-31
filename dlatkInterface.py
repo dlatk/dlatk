@@ -375,6 +375,8 @@ order of actions:
                        help='custom table name')                       
     group.add_argument('--batch_size', dest='batchsize', default=dlac.GPU_BATCH_SIZE, type=int, 
                        help='Most inputs (messages, or windows of long ones) per batch when generating embeddings; batches hold fewer when inputs are longer than %d tokens.' % dlac.EMB_BATCH_INPUT_TOKENS)
+    group.add_argument('--embedding_max_tokens', '--emb_max_tokens', type=int, metavar='N', dest='embmaxtokens', default=dlac.EMB_MAX_TOKENS,
+                       help='longest input (in tokens) to give the embedding model, or its own limit if smaller; longer messages are split into overlapping windows (default: %(default)s).')
     group.add_argument('--embedding_keep_msg', '--emb_keep_msg', action='store_true', dest='embkeepmsg', default=False,
                        help='store embeddings as message_level feature table instead.')
 
@@ -1408,14 +1410,14 @@ def runFeatureExtraction(args, s):
 
     if args.embaddfeat:
         if not fe: fe = FE()
-        args.feattable = fe.addEmbTable(modelName = args.embmodel, tokenizerName=args.tokenizermodel, modelClass = args.embclass, batchSize=args.batchsize, aggregations=args.embaggs, layersToKeep=args.emblayers if args.emblayers else dlac.DEF_EMB_LAYERS, noContext=args.embnocontext, layerAggregations = args.emblayeraggs, wordAggregations=args.transwordaggs, valueFunc = args.valuefunc, customTableName = args.embtablename, keepMsgFeats = args.embkeepmsg)
+        args.feattable = fe.addEmbTable(modelName = args.embmodel, tokenizerName=args.tokenizermodel, modelClass = args.embclass, batchSize=args.batchsize, aggregations=args.embaggs, layersToKeep=args.emblayers if args.emblayers else dlac.DEF_EMB_LAYERS, maxTokensPerSeg=args.embmaxtokens, noContext=args.embnocontext, layerAggregations = args.emblayeraggs, wordAggregations=args.transwordaggs, valueFunc = args.valuefunc, customTableName = args.embtablename, keepMsgFeats = args.embkeepmsg)
     
     if args.sembaddfeat:
         if args.embnocontext:
             dlac.warn("--emb_no_context only works with --add_emb_feat, not --add_sent_emb_feat.")
             sys.exit(1)
         if not fe: fe = FE()
-        args.feattable = fe.addSentenceEmbTable(modelName = args.embmodel, tokenizerName=args.tokenizermodel, modelClass = args.embclass, batchSize=args.batchsize, aggregations=args.embaggs, layersToKeep=args.emblayers if args.emblayers else dlac.DEF_SENT_EMB_LAYERS, layerAggregations = args.emblayeraggs, wordAggregations=args.transwordaggs, valueFunc = args.valuefunc, customTableName = args.embtablename, keepMsgFeats = args.embkeepmsg)
+        args.feattable = fe.addSentenceEmbTable(modelName = args.embmodel, tokenizerName=args.tokenizermodel, modelClass = args.embclass, batchSize=args.batchsize, aggregations=args.embaggs, layersToKeep=args.emblayers if args.emblayers else dlac.DEF_SENT_EMB_LAYERS, maxTokensPerSeg=args.embmaxtokens, layerAggregations = args.emblayeraggs, wordAggregations=args.transwordaggs, valueFunc = args.valuefunc, customTableName = args.embtablename, keepMsgFeats = args.embkeepmsg)
     
 
     if args.addldafeattable:

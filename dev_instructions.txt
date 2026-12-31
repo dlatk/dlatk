@@ -94,7 +94,8 @@ Extended tests (run with -x):
    --deduplicate (on 10 users with one planted duplicate each; exactly one of each pair must remain),
    --spam_filter
  - transformer embeddings: --add_emb_feat --emb_model distilroberta-base on 20 users x 5 messages
-   (tests/check_embeddings.py recomputes 8 users' embeddings from the model)
+   (tests/check_embeddings.py recomputes 8 users' embeddings from the model), and on 2 of them with --emb_no_context
+   and with --emb_max_tokens 48 (messages split into windows)
  - sentence-transformer embeddings (tests/sentence_transformer.sh)
  - archetype similarities (--feat_archetype_similarity) with all-MiniLM-L6-v2 sentence embeddings of 12 prototype
    statements for 4 constructs: the statements themselves (each nearest its own construct; similarity 1 to it with

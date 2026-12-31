@@ -48,6 +48,7 @@ This command uses all BERT defaults. However, it is possible to customize BERT f
 * :doc:`../fwinterface/fwflag_emb_layers`
 * :doc:`../fwinterface/fwflag_emb_layer_aggregation`
 * :doc:`../fwinterface/fwflag_emb_msg_aggregation`
+* :doc:`../fwinterface/fwflag_emb_max_tokens`
 
 In the following subsections, we discuss these flags in more detail.
 

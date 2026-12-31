@@ -5,10 +5,10 @@ overlapping windows (FeatureExtractor.messageWindows) if it is too long. Then th
 averaging the vectors of a word in two windows) and special tokens ([CLS], </s>, ...), and over messages. --no_context
 (for --emb_no_context) runs every token by itself instead, and leaves special tokens out of the mean. --sent (for
 --add_sent_emb_feat; LAYER is ignored) averages the sentence-transformer's own embeddings of the windows, weighted by the
-tokens each adds. The tokenizers library builds the inputs, so this doesn't rely on dlatk's own input ids or positions.
+tokens each adds. --max_tokens is dlatk's --emb_max_tokens. The tokenizers library builds the inputs, so this doesn't rely on dlatk's own input ids or positions.
 Prints PASS/FAIL lines and 'embeddings ok' when every check passes.
 
-Usage: python3 check_embeddings.py DB MSG_TABLE GROUP_FIELD EMB_TABLE MODEL LAYER [--n 8] [--no_context | --sent] [--message_field message]
+Usage: python3 check_embeddings.py DB MSG_TABLE GROUP_FIELD EMB_TABLE MODEL LAYER [--n 8] [--no_context | --sent] [--max_tokens 2048] [--message_field message]
 """
 import argparse, os, sys
 import numpy as np
@@ -27,6 +27,7 @@ ap.add_argument('layer', type=int)
 ap.add_argument('--n', type=int, default=8)
 ap.add_argument('--no_context', action='store_true')
 ap.add_argument('--sent', action='store_true')
+ap.add_argument('--max_tokens', type=int, default=2048)
 ap.add_argument('--message_field', default='message')
 args = ap.parse_args()
 
@@ -41,7 +42,10 @@ backend = tokenizer.backend_tokenizer
 backend.no_truncation() #some tokenizer files (e.g. all-MiniLM-L6-v2) set a length to cut and pad to
 backend.no_padding()
 
-maxToks = min(tokenizer.model_max_length, 512) - tokenizer.num_special_tokens_to_add()
+config = (model[0].auto_model if args.sent else model).config
+positions = getattr(config, 'max_position_embeddings', None) or -1 #RoBERTa-style models can't use the first two
+if config.model_type in ('roberta', 'xlm-roberta', 'mpnet', 'camembert'): positions -= 2
+maxToks = min([args.max_tokens, tokenizer.model_max_length] + ([positions] if positions > 0 else [])) - tokenizer.num_special_tokens_to_add()
 
 def messageInputs(message):
     """the message's tokens (an Encoding without special tokens) and its windows"""

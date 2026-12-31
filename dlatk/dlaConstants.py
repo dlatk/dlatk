@@ -162,6 +162,7 @@ EMB_MAX_TOKENS = 512 #longest transformer input (with special tokens); longer me
 EMB_WINDOW_OVERLAP = 64 #tokens windows aim to overlap by (they start at the sentence boundary closest to it)
 DEF_TRANS_WORD_AGGREGATION = ['mean']
 GPU_BATCH_SIZE = 32
+EMB_BATCH_INPUT_TOKENS = 512 #embedding batches hold at most batch size * this many tokens, so fewer inputs when they are longer
 EMB_OPTIONS = ['bert-base-uncased', 'bert-large-uncased', 'bert-base-cased', 'bert-large-cased', 'SpanBERT/spanbert-base-cased', 'SpanBERT/spanbert-large-cased', 
             'allenai/scibert_scivocab_cased', 'allenai/scibert_scivocab_uncased', 'xlnet-base-cased', 'xlnet-large-cased', 'roberta-base', 'roberta-large', 
             'roberta-large-mnli', 'distilroberta-base', 'roberta-base-openai-detector', 'roberta-large-openai-detector', 'distilbert-base-uncased', 

@@ -169,6 +169,22 @@ class FeatureExtractor(DLAWorker):
         return windows
 
     @staticmethod
+    def tokenBatches(lengths, batchSize):
+        """splits model inputs into batches, given the number of tokens in each; returns lists of indices into lengths
+
+        Batches have at most batchSize inputs, and at most batchSize*dlac.EMB_BATCH_INPUT_TOKENS tokens once padded (except
+        one longer input by itself), so memory use doesn't grow with the longest input. Inputs of similar length go together,
+        which keeps padding low.
+        """
+        batches = []
+        for i in sorted(range(len(lengths)), key = lambda i: -lengths[i]): #the first of a batch is its longest
+            if (not batches or len(batches[-1]) >= batchSize
+                or lengths[batches[-1][0]]*(len(batches[-1]) + 1) > batchSize*dlac.EMB_BATCH_INPUT_TOKENS):
+                batches.append([])
+            batches[-1].append(i)
+        return batches
+
+    @staticmethod
     def ngramWords(message, tokenizer, use_unicode=dlac.DEF_UNICODE_SWITCH):
         """the words of a message that --add_ngrams counts: newlines treated, spaces shrunk, tokenized, cleaned"""
         message = tc.shrinkSpace(tc.treatNewlines(message))
@@ -1266,7 +1282,7 @@ class FeatureExtractor(DLAWorker):
                 layerAggregations (List[str]): Aggregation to apply over transformer layers' representations
                 keepMsgFeats (bool): Store message level transformer representations
                 customTableName (str): custom feature table name (if None, then it will be generated automatically)
-                batchSize (int): batch size for GPU processing
+                batchSize (int): most inputs per batch (fewer if they are long; see tokenBatches)
         '''
         
         def parse_layers(layers, num_hidden_layers):
@@ -1469,18 +1485,17 @@ class FeatureExtractor(DLAWorker):
                     dlac.warn("Messages Read: %.2f k" % (msgs/1000.0))
                 mids.add(message_id)
             
-            #Number of Batches
-            num_batches = int(np.ceil(len(input_ids)/batch_size))
-            encSelectLayers = []
+            batches = FeatureExtractor.tokenBatches([len(ids) for ids in input_ids], batch_size)
+            encSelectLayers = [None]*len(input_ids) #per input: (seq len, hidden dim, #layers)
             #print ('len(input_ids): ',len(input_ids))
-            #print ('Num Batches:', num_batches)
+            #print ('Num Batches:', len(batches))
             #TODO: Check if len(messageSents) = 0, skip this and print warning
-            for i in range(num_batches):
+            for batch in batches:
                 #Padding for batch input
-                input_ids_padded = pad_sequence(input_ids[i*batch_size:(i+1)*batch_size], batch_first = True, padding_value=pad_token_id)
+                input_ids_padded = pad_sequence([input_ids[k] for k in batch], batch_first = True, padding_value=pad_token_id)
                 if len(token_type_ids)>0:
-                    token_type_ids_padded = pad_sequence(token_type_ids[i*batch_size:(i+1)*batch_size], batch_first = True, padding_value=0)
-                attention_mask_padded = pad_sequence(attention_mask[i*batch_size:(i+1)*batch_size], batch_first = True, padding_value=0)
+                    token_type_ids_padded = pad_sequence([token_type_ids[k] for k in batch], batch_first = True, padding_value=0)
+                attention_mask_padded = pad_sequence([attention_mask[k] for k in batch], batch_first = True, padding_value=0)
 
                 if cuda:
                     input_ids_padded = input_ids_padded.to('cuda') 
@@ -1509,7 +1524,8 @@ class FeatureExtractor(DLAWorker):
                     del encAllLayers, input_ids_padded, attention_mask_padded
                     if len(token_type_ids)>0: del token_type_ids_padded
                     
-                encSelectLayers.append(np.transpose(np.array(encSelectLayers_temp),(1,2,3,0)))
+                for k, enc in zip(batch, np.transpose(np.array(encSelectLayers_temp),(1,2,3,0))):
+                    encSelectLayers[k] = enc[:len(input_ids[k])].copy() #without the padding
 
             msg_rep = [] #per message, a list with its tokens' vectors; shape: (seq len, hidden dim, #layers)
             msg_rep_ids = [] #the message_id of each msg_rep
@@ -1522,7 +1538,7 @@ class FeatureExtractor(DLAWorker):
                 specialEnc = []
                 for k in range(i, i+numInputs):
                     _, start, end = message_id_seq[k]
-                    enc = encSelectLayers[k//batch_size][k%batch_size]
+                    enc = encSelectLayers[k]
                     if k == i: 
                         numToks = message_id_seq[i+numInputs-1][2]
                         wordSum = np.zeros((numToks,) + enc.shape[1:], dtype=enc.dtype)
@@ -1617,7 +1633,7 @@ class FeatureExtractor(DLAWorker):
                 layerAggregations (List[str]): Aggregation to apply over transformer layers' representations
                 keepMsgFeats (bool): Store message level transformer representations
                 customTableName (str): custom feature table name (if None, then it will be generated automatically)
-                batchSize (int): batch size for GPU processing
+                batchSize (int): most inputs per batch (fewer if they are long; see tokenBatches)
         '''
         
 
@@ -1779,9 +1795,8 @@ class FeatureExtractor(DLAWorker):
                 dlac.warn("Warning: Empty message")
                 continue
 
-            #Number of Batches
-            num_batches = int(np.ceil(len(input_sents)/batch_size))
-            encSelectLayers = []
+            batches = FeatureExtractor.tokenBatches([len(ids) for ids in input_sents], batch_size)
+            encSelectLayers = [None]*len(input_sents) #per input: (hidden dim, #layers)
             transformer = model[0].auto_model
             pooling_layer = model[1]
             try:
@@ -1791,11 +1806,11 @@ class FeatureExtractor(DLAWorker):
         
 
 
-            for i in range(num_batches):
+            for batch in batches:
                 encSelectLayers_temp = []
 
-                input_ids_padded = pad_sequence(input_sents[i*batch_size:(i+1)*batch_size], batch_first = True, padding_value=pad_token_id)
-                attention_mask_padded = pad_sequence(attention_mask[i*batch_size:(i+1)*batch_size], batch_first = True, padding_value=0)
+                input_ids_padded = pad_sequence([input_sents[k] for k in batch], batch_first = True, padding_value=pad_token_id)
+                attention_mask_padded = pad_sequence([attention_mask[k] for k in batch], batch_first = True, padding_value=0)
                 if cuda:
                     input_ids_padded = input_ids_padded.to('cuda') 
                     attention_mask_padded = attention_mask_padded.to('cuda')
@@ -1816,10 +1831,11 @@ class FeatureExtractor(DLAWorker):
                         pass
                     encSelectLayers_temp.append(emb["sentence_embedding"].detach().cpu().numpy())
 
-                encSelectLayers.append(np.transpose(np.array(encSelectLayers_temp),(1,2,0)))
+                for k, enc in zip(batch, np.transpose(np.array(encSelectLayers_temp),(1,2,0))):
+                    encSelectLayers[k] = enc
 
             #one vector per message (messages, hidden dim, #layers): the mean of its windows, weighted by the tokens each adds
-            window_rep = np.concatenate(encSelectLayers, axis=0)
+            window_rep = np.array(encSelectLayers)
             msg_rep_ids = list(dict.fromkeys(message_id for message_id, _ in message_id_seq))
             msgIndex = {message_id: i for i, message_id in enumerate(msg_rep_ids)}
             sums = np.zeros((len(msg_rep_ids),) + window_rep.shape[1:], dtype=window_rep.dtype)

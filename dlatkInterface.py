@@ -374,7 +374,7 @@ order of actions:
     group.add_argument('--embedding_table_name', '--emb_table_name', dest='embtablename', default=None,
                        help='custom table name')                       
     group.add_argument('--batch_size', dest='batchsize', default=dlac.GPU_BATCH_SIZE, type=int, 
-                       help='Specify the batch size for generating the embeddings.')
+                       help='Most inputs (messages, or windows of long ones) per batch when generating embeddings; batches hold fewer when inputs are longer than %d tokens.' % dlac.EMB_BATCH_INPUT_TOKENS)
     group.add_argument('--embedding_keep_msg', '--emb_keep_msg', action='store_true', dest='embkeepmsg', default=False,
                        help='store embeddings as message_level feature table instead.')
 

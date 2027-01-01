@@ -35,7 +35,7 @@ cur = MySQLdb.connect(db=args.db, read_default_file=os.path.expanduser('~/.my.cn
 tokenizer = AutoTokenizer.from_pretrained(args.model)
 if args.sent:
     from sentence_transformers import SentenceTransformer
-    model = SentenceTransformer(args.model).eval()
+    model = SentenceTransformer(args.model, device='cpu').eval()
 else:
     model = AutoModel.from_pretrained(args.model, output_hidden_states=True).eval()
 backend = tokenizer.backend_tokenizer
